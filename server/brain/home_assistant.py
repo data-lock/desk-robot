@@ -15,8 +15,8 @@ _PREFIX = re.compile(
 _PRINT_TIME = re.compile(r"\b(?:how (?:much )?(?:longer?|long|time)|remaining time|time (?:left|remaining))\b", re.I)
 
 
-def print_time_query(text):
-    return (os.getenv("HA_PRINT_REMAINING") and _PRINT_TIME.search(text)
+def print_time_query(text, sensor):
+    return (sensor and _PRINT_TIME.search(text)
             and re.search(r"\b(?:print|printer|printing|3d print)\b", text, re.I))
 _TEMPERATURE = re.compile(
     r"\b(?:how (?:warm|hot|cold|cool)|(?:what(?:'s| is)|check|tell me|read|find out)\b.*\btemp(?:erature)?)\b",
@@ -27,11 +27,11 @@ _LIGHTS = re.compile(
     r".*\b(?:lights?|lamps?)\b", re.I)
 
 
-def command(question: str) -> str | None:
+def command(question: str, sensor="") -> str | None:
     text = question.strip()
     prefix = _PREFIX.match(text)
     request = text[prefix.end():].strip() if prefix else text
-    if print_time_query(request):
+    if print_time_query(request, sensor):
         return request
     if os.getenv("HA_TOKEN") and (_TEMPERATURE.search(text) or re.search(r"\bhumid(?:ity)?\b", text, re.I)):
         room = re.search(r"\bin (?:my |the )?([\w '’-]+?)(?: right now)?[?.!]*$", request, re.I)
@@ -100,7 +100,7 @@ def _reading(client, path, headers, text):
     return matches[0][1]
 
 
-def process(text: str) -> str:
+def process(text: str, sensor="") -> str:
     token = os.getenv("HA_TOKEN")
     if not token:
         return "I need a Home Assistant access token first."
@@ -115,8 +115,7 @@ def process(text: str) -> str:
         try:
             path = url.path.rstrip("/")
             headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-            if print_time_query(text):
-                sensor = os.environ["HA_PRINT_REMAINING"]
+            if print_time_query(text, sensor):
                 client.request("GET", path + "/api/states/" + sensor, headers=headers)
                 response = client.getresponse()
                 if response.status != 200:
@@ -137,11 +136,6 @@ def process(text: str) -> str:
             except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError,
                     AttributeError, IndexError, yaml.YAMLError):
                 client.close()
-            if _TEMPERATURE.search(text):
-                if "office" in _tokens(text) and os.getenv("HA_OFFICE_TEMPERATURE"):
-                    text = f"What is the {os.environ['HA_OFFICE_TEMPERATURE']}?"
-                elif os.getenv("HA_BEDROOM_ALIAS") and re.search(r"\b" + re.escape(os.environ["HA_BEDROOM_ALIAS"]) + r"(?:['’]?s)?\s+bedroom\b", text, re.I) and os.getenv("HA_BEDROOM_TEMPERATURE"):
-                    text = f"What is the {os.environ['HA_BEDROOM_TEMPERATURE']}?"
             body = json.dumps({"text": text, "language": "en", "agent_id": "conversation.home_assistant"})
             client.request("POST", path + "/api/conversation/process", body, headers)
             response = client.getresponse()

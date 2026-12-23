@@ -1334,7 +1334,8 @@ async def answer_user(question: str, ended_at: float | None = None, heard_at: fl
     global awake_until
     source = "voice" if ended_at is not None else "console"
     pending = home_followups.pop(source, 0) > time.monotonic()
-    command = home_assistant.command(question)
+    sensor = current_settings["home_assistant"]["print_remaining"]
+    command = home_assistant.command(question, sensor)
     if pending and command is None:
         if normalize(question) in ("cancel", "never mind", "nevermind", "stop", "forget it"):
             await say("Okay.")
@@ -1343,7 +1344,7 @@ async def answer_user(question: str, ended_at: float | None = None, heard_at: fl
     if command is None:
         return await converse(question, ended_at, heard_at)
     computer.controller.new_turn(question)
-    answer = await asyncio.to_thread(home_assistant.process, command)
+    answer = await asyncio.to_thread(home_assistant.process, command, sensor)
     print(f"Home Assistant: {answer}")
     await say(answer)
     if not command and os.getenv("HA_TOKEN"):
@@ -1838,11 +1839,16 @@ async def office_greeting(period: str, text: str, *, control_office: bool = True
 
     async def update_office():
         failures = []
-        if not control_office or not os.getenv("HA_OFFICE_LIGHTS"):
+        ha = current_settings["home_assistant"]
+        if not control_office or not ha["greetings"]:
             return failures
-        results = await asyncio.gather(asyncio.to_thread(office.displays, arriving),
-                                       asyncio.to_thread(office.lights, arriving), return_exceptions=True)
-        for device, result in zip(("screens", "office lights"), results):
+        actions = {}
+        if ha["displays"] and sys.platform == "win32":
+            actions["screens"] = asyncio.to_thread(office.displays, arriving)
+        if ha["office_lights"]:
+            actions["office lights"] = asyncio.to_thread(office.lights, arriving, ha["office_lights"])
+        results = await asyncio.gather(*actions.values(), return_exceptions=True)
+        for device, result in zip(actions, results):
             if isinstance(result, Exception):
                 print(f"Office routine ({device}): {result}")
                 failures.append(device)

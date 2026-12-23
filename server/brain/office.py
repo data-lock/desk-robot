@@ -28,12 +28,11 @@ def displays(on: bool) -> None:
                    creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=12)
 
 
-def lights(on: bool) -> None:
+def lights(on: bool, entity: str) -> None:
     url = urlsplit(os.getenv("HA_URL", ""))
     token = os.getenv("HA_TOKEN")
-    entity = os.getenv("HA_OFFICE_LIGHTS", "")
     if not token or not url.hostname or url.scheme not in ("https", "http") or not re.fullmatch(r"light\.\w+", entity):
-        raise ValueError("Check HA_URL, HA_TOKEN and HA_OFFICE_LIGHTS")
+        raise ValueError("Check HA_URL, HA_TOKEN and the office light selection")
     connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     client = connection(url.hostname, url.port, timeout=10)
     path = url.path.rstrip("/") + "/api/"

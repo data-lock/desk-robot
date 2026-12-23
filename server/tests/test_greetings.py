@@ -1,4 +1,3 @@
-import os
 import unittest
 from unittest.mock import patch
 
@@ -16,8 +15,8 @@ class GreetingTests(unittest.IsolatedAsyncioTestCase):
                                ("Good night, Rocky", False)):
             for enabled in (True, False):
                 with self.subTest(text=text, enabled=enabled), \
-                     patch.dict(os.environ, HA_OFFICE_LIGHTS="light.office" if enabled else ""), \
-                     patch.object(main, "awake_until", 0), patch.object(main, "tracker", None), \
+                     patch.dict(main.current_settings["home_assistant"], greetings=enabled, displays=True, office_lights="light.office"), \
+                     patch.object(main.sys, "platform", "win32"), patch.object(main, "awake_until", 0), patch.object(main, "tracker", None), \
                      patch.object(main, "telemetry"), patch.object(main, "eyes"), \
                      patch.object(main, "home_followups"), patch.object(main, "converse") as chat, \
                      patch.object(main, "wake_up") as wake, patch.object(main, "fall_asleep") as sleep, \
@@ -28,8 +27,9 @@ class GreetingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(wake.await_count, int(arriving))
                     self.assertEqual(sleep.await_count, int(not arriving))
                     self.assertEqual(main.awake_until > 0, arriving)
-                    for device in (lights, displays):
-                        if enabled:
-                            device.assert_called_once_with(arriving)
-                        else:
-                            device.assert_not_called()
+                    if enabled:
+                        lights.assert_called_once_with(arriving, "light.office")
+                        displays.assert_called_once_with(arriving)
+                    else:
+                        lights.assert_not_called()
+                        displays.assert_not_called()

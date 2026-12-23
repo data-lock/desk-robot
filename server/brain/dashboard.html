@@ -810,6 +810,21 @@
             <p class="hint" id="bodyhint">Small head moves that go with how he feels while he talks, and a glance up while he thinks. He keeps still while asleep, while following your face, and while he takes a picture.</p></div>
         </fieldset>
 
+        <fieldset class="card" id="haCard">
+          <legend class="label"><span>Home Assistant</span><span class="saved" data-saved="home_assistant"></span></legend>
+          <div class="set"><label class="check"><input type="checkbox" name="home_assistant.greetings"> Run office routines on greetings</label>
+            <p class="hint">Hi and good morning turn selected devices on. Bye and good night turn them off.</p></div>
+          <div class="set"><label class="k" for="haLights">Office light or group</label>
+            <select id="haLights" name="home_assistant.office_lights" style="width:100%"></select></div>
+          <div class="set"><label class="check"><input type="checkbox" name="home_assistant.displays"> Include Windows monitors</label>
+            <p class="hint">Turning screens off requires ScreenOff.cmd in your Documents folder.</p></div>
+          <div class="set"><label class="k" for="haPrinter">Printer time remaining</label>
+            <select id="haPrinter" name="home_assistant.print_remaining" style="width:100%"></select>
+            <p class="hint">Choose a sensor reporting hours, minutes or seconds. Rocky finds room temperatures and humidity automatically.</p></div>
+          <div class="set"><button type="button" id="haRefresh">Refresh devices</button>
+            <p class="hint" id="haStatus" role="status"></p></div>
+        </fieldset>
+
         <fieldset class="card">
           <legend class="label"><span>Computer</span><span class="saved" data-saved="computer"></span></legend>
           <div class="set"><label class="check"><input type="checkbox" name="computer.control" aria-describedby="pchint pcplatform"> Let <span data-robot-name>{name}</span> use my computer</label>
@@ -1816,7 +1831,37 @@ const FaceKit = (() => {
   }
   function controls() { return [...document.querySelectorAll("#settingsform [name], #advanced [name]")]; }
 
+  let haDevices = {};
+  function fillDevices(ha) {
+    for (const [key, id] of [["office_lights", "haLights"], ["print_remaining", "haPrinter"]]) {
+      const picker = $(id), selected = ha[key], choices = haDevices[key] || [];
+      picker.replaceChildren(new Option("None", ""));
+      for (const [entity, label] of choices)
+        picker.add(new Option(label === entity ? entity : label + " / " + entity, entity));
+      if (selected && !choices.some(([entity]) => entity === selected))
+        picker.add(new Option(selected + " (saved)", selected));
+      picker.value = selected;
+    }
+  }
+  async function loadDevices() {
+    if (!cfg?.settings?.home_assistant || $("haRefresh").disabled) return;
+    $("haRefresh").disabled = true;
+    $("haStatus").textContent = "Looking for devices...";
+    try {
+      const response = await fetch("/launcher/home-devices");
+      if (!response.ok) throw new Error();
+      haDevices = await response.json();
+      fillDevices(cfg.settings.home_assistant);
+      $("haStatus").textContent = "Connected to Home Assistant";
+    } catch {
+      $("haStatus").textContent = "Check HA_URL and HA_TOKEN in server/.env, then refresh devices.";
+    } finally { $("haRefresh").disabled = false; }
+  }
+  $("haRefresh").onclick = loadDevices;
+
   function fill(s) {
+    $("haCard").hidden = !s.home_assistant;
+    if (s.home_assistant) fillDevices(s.home_assistant);
     cfg.settings = s;
     for (const el of controls()) {
       const [sec, key] = el.name.split(".");
@@ -1948,6 +1993,7 @@ const FaceKit = (() => {
       }
       fill(cfg.settings);
       loadMics();
+      loadDevices();
     } catch { /* not served by the launcher: the notice says so */ }
   }
   function valueOf(el) {

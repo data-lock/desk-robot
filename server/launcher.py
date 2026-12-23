@@ -209,6 +209,35 @@ def schema_meta() -> dict:
     return out
 
 
+def home_devices():
+    """Only send selectable entity IDs and labels to the local dashboard."""
+    url = urllib.parse.urlsplit(env_value("HA_URL") or "")
+    token = env_value("HA_TOKEN")
+    if not token or url.scheme not in ("http", "https") or not url.hostname or url.username:
+        raise ValueError
+    connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    client = connection(url.hostname, url.port, timeout=8)
+    try:
+        client.request("GET", url.path.rstrip("/") + "/api/states", headers={"Authorization": "Bearer " + token})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError
+        devices = {"office_lights": [], "print_remaining": []}
+        for item in json.load(response):
+            entity = item["entity_id"]
+            attrs = item.get("attributes") or {}
+            if entity.startswith("light."):
+                key = "office_lights"
+            elif entity.startswith("sensor.") and attrs.get("unit_of_measurement") in ("h", "min", "s"):
+                key = "print_remaining"
+            else:
+                continue
+            devices[key].append([entity, attrs.get("friendly_name") or entity])
+        return devices
+    finally:
+        client.close()
+
+
 def env_value(key: str) -> str:
     """A key from server/.env, read fresh (so one added while this runs counts), else from the environment this was
     started in (exported in the shell); "" if neither has it."""
@@ -336,6 +365,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 after = 0
             return self._json(200, brain.lines_after(after))
+        if url.path == "/launcher/home-devices":
+            try:
+                return self._json(200, home_devices())
+            except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, AttributeError):
+                return self._json(502, {"error": "Check HA_URL, HA_TOKEN and the Home Assistant connection."})
         if url.path == "/launcher/settings":
             defaults_now = {k: getattr(config, k, None) for sec in ("listening", "voice") for k in settings.SCHEMA[sec]}
             return self._json(200, {"settings": settings.load(), "schema": schema_meta(),

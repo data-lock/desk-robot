@@ -322,6 +322,12 @@ To have the dashboard there whenever you log in, run
 The brain also serves the Live part on <http://localhost:8767/> by itself,
 without settings or server buttons.
 
+### Optional Home Assistant setup
+
+Set `HA_URL` and `HA_TOKEN` in `server/.env` and restart the brain. In **Settings > Home Assistant**, choose an office light or light group and enable greeting routines. Windows monitor control is optional and uses `Documents/ScreenOff.cmd` to turn screens off. Anyone within earshot can trigger enabled routines. For printer estimates, choose a remaining-time sensor with units of `h`, `min` or `s`. These choices stay in the local, Git-ignored `server/settings.json`.
+
+If upgrading from environment-based device settings, reselect your devices here and remove the old device entries from `.env`. Expose room sensors to Assist for temperature and humidity questions. Rocky queries live context through MCP and falls back to Assist when it cannot identify a unique reading.
+
 ## Connect the robot to the brain
 
 1. Find your computer's address on your WiFi:

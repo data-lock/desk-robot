@@ -40,6 +40,12 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "camera_rotate": (270, "choice", (0, 90, 180, 270)),
         "body_language": (True, "bool", None),           # small head moves while he talks (body.py)
     },
+    "home_assistant": {
+        "office_lights": ("", "str", 255),
+        "print_remaining": ("", "str", 255),
+        "greetings": (False, "bool", None),
+        "displays": (False, "bool", None),
+    },
     "clock": {
         "hour_format":   (12, "choice", (12, 24)),
         "date_format":   ("month_day", "choice", ("month_day", "day_month")),   # "Mon Oct 5" / "Mon 5 Oct"
@@ -141,6 +147,10 @@ def clean_value(section: str, key: str, value):
         value = value.strip()
         if len(value) > extra:
             raise ValueError(f"{key} must be at most {extra} characters")
+        if section == "home_assistant" and value:
+            domain = "light" if key == "office_lights" else "sensor"
+            if not re.fullmatch(domain + r"\.[a-z0-9_]+", value):
+                raise ValueError(f"Choose a valid {domain} entity")
         if section == "clock" and key == "timezone" and value and posix_tz(value) is None:
             raise ValueError(f"unknown time zone: {value}")
         if section == "character" and key == "id" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", value):
