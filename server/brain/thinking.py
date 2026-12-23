@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterator
 import openai
 
 from . import config
+from . import stats
 from . import personality
 
 _EMOTION_TAG = re.compile(r"^\s*\[(\w+)\]\s*", re.S)
@@ -202,11 +203,20 @@ def _image_part(jpeg: bytes) -> dict:
     return {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{data}"}}
 
 
+def token_limit(limit: int) -> dict:
+    if "api.openai.com" in config.LLM_BASE_URL:
+        return {"max_completion_tokens": limit}
+    return {"max_tokens": limit}
+
+
 def reasoning_switch() -> dict:
     """The request's extra body that keeps the model's hidden reasoning off, unless config.LLM_REASONING. Each
     provider has its own switch for it (OpenRouter's "reasoning", Anthropic's "thinking"); other providers get
     nothing extra. Left on, a model can decide a request is hard and think first: slower, and the thinking counts
     against max_tokens (a drawing of a schematic ran out before it drew anything)."""
+    if "api.openai.com" in config.LLM_BASE_URL and config.MODEL.startswith("gpt-6-luna"):
+        # Luna requires reasoning off for Chat Completions tool calls.
+        return {"reasoning_effort": "none"}
     if config.LLM_REASONING:
         return {}
     if "openrouter.ai" in config.LLM_BASE_URL:
@@ -334,12 +344,21 @@ class RobotBrain:
         for _ in range(5):
             if cancelled.is_set():
                 raise Interrupted()
+            prompt = personality.SYSTEM_PROMPT
+            if os.getenv("HA_TOKEN"):
+                prompt += (
+                    "\nHome Assistant Assist is configured independently of computer control. "
+                    "Never use use_computer for home automation. Direct requests starting with "
+                    "'Ask Home Assistant' are handled separately by the voice server. If a home "
+                    "request reaches you, suggest that phrasing. Never invent readings or results."
+                )
             stream = self.client.chat.completions.create(
                 model=config.MODEL,
-                max_tokens=500,  # backstop; the sentence limit does the real work (abilities' arguments need room)
-                messages=[{"role": "system", "content": personality.SYSTEM_PROMPT}, *self.history],
+                **token_limit(500),
+                messages=[{"role": "system", "content": prompt}, *self.history],
                 tools=[*TOOLS, *self.extra_tools()] if self.actions else openai.NOT_GIVEN,
                 stream=True,
+                stream_options={"include_usage": True} if "api.openai.com" in config.LLM_BASE_URL else openai.NOT_GIVEN,
                 extra_body=self._extra,
             )
             buf = ""                 # text not yet released as a sentence
@@ -352,6 +371,7 @@ class RobotBrain:
             capped = False           # said all he may; still listen for an ability he asks for after it
             try:
                 for chunk in stream:
+                    stats.usage(chunk, config.MODEL)
                     if cancelled.is_set():
                         raise Interrupted()
                     if not chunk.choices:

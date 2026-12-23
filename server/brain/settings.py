@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from . import computer
+VOICES = ("windows", "cedar", "marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")
 
 PATH = Path(__file__).resolve().parent.parent / "settings.json"
 
@@ -30,6 +31,7 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "human_name":    ("", "str", 40),                 # empty = HUMAN_NAME from .env, else "friend" (restart)
         "awake_seconds": (60.0, "float", (10.0, 600.0)),  # how long he stays awake after you talk
         "volume":        (0.7, "float", (0.0, 1.0)),
+        "speech_voice": ("windows", "choice", VOICES),
         "speaker_out":   ("robot", "choice", ("robot", "computer")),
         # which mic he listens through: "auto" = the robot's while it's connected, else this computer's; "robot";
         # "computer" = this computer's `mic_device` (by name; empty = MIC_DEVICE from .env, else the system default)
@@ -157,9 +159,9 @@ def load() -> dict:
     try:
         raw = json.loads(PATH.read_text())
     except (OSError, ValueError):
-        return out
+        raw = {}
     if not isinstance(raw, dict):
-        return out
+        raw = {}
     for sec, keys in SCHEMA.items():
         given = raw.get(sec)
         if not isinstance(given, dict):
@@ -170,7 +172,31 @@ def load() -> dict:
                     out[sec][k] = clean_value(sec, k, given[k])
                 except ValueError:
                     pass  # a bad value in the file: keep the default
+    # Older launchers rewrite settings.json using only their known fields.
+    # Prefer the independently saved voice, accepting the original inline value on upgrade.
+    try:
+        voice = json.loads(PATH.with_name("speech-voice.json").read_text())
+        if isinstance(voice, dict):
+            voice = voice["voice"]
+        out["rocky"]["speech_voice"] = clean_value("rocky", "speech_voice", voice)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
     return out
+
+
+def voice_style():
+    from .voice_style import PRESETS, validate
+    try:
+        saved = json.loads(PATH.with_name("speech-voice.json").read_text())
+        return validate(saved["style"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return PRESETS["Natural"]
+
+
+def save_voice(voice, style):
+    from .voice_style import validate
+    voice = clean_value("rocky", "speech_voice", voice)
+    _write({"voice": voice, "style": validate(style)}, PATH.with_name("speech-voice.json"))
 
 
 def update(changes: dict) -> dict:
@@ -185,18 +211,22 @@ def update(changes: dict) -> dict:
             if k not in SCHEMA[sec]:
                 raise ValueError(f"unknown setting: {sec}.{k}")
             cur[sec][k] = clean_value(sec, k, v)
-    _write(cur)
+    if "speech_voice" in changes.get("rocky", {}):
+        save_voice(cur["rocky"]["speech_voice"], voice_style())
+    if changes.keys() != {"rocky"} or changes["rocky"].keys() != {"speech_voice"}:
+        _write(cur)
     return cur
 
 
-def _write(data: dict) -> None:
+def _write(data: dict | str, path: Path | None = None) -> None:
     # write-then-rename, so a crash or the other process never sees half a file
-    PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=PATH.parent, prefix=".settings-", suffix=".json")
+    path = path or PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".settings-", suffix=".json")
     with os.fdopen(fd, "w") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
-    os.replace(tmp, PATH)
+    os.replace(tmp, path)
 
 
 # ── Time zones ───────────────────────────────────────────────────────────────

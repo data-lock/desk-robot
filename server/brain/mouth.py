@@ -1,13 +1,6 @@
 """Mouth: turn the robot's words into sound.
 
-Two voices:
-  * Fish Audio (Rocky's real voice, config.TTS_VOICE_ID) when
-    FISH_AUDIO_API_KEY is set. Plain HTTPS POST asking for raw 16 kHz PCM. The response body
-    streams, so the first audio arrives ~0.3 s in, long before the sentence
-    is finished, and is passed straight on to the speaker.
-  * the computer's built-in voice as the fallback so the loop is audible
-    before that's set up: `say` on macOS, Windows' speech engine through
-    PowerShell, espeak-ng on Linux.
+OpenAI Realtime or the local system voice.
 
 `stream(text)` yields 16 kHz mono s16le PCM chunks — the exact format the
 robot's speaker expects (docs/protocol.md) — as they're produced. `play()`
@@ -17,31 +10,31 @@ plays a buffer on this computer.
 from __future__ import annotations
 
 import io
-import json
+import threading
 import os
 import re
-import ssl
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 import wave
 from collections.abc import Iterator
 
-import certifi
 
 import numpy as np
 
 from . import config
 
 SAMPLE_RATE = 16_000
-FISH_TTS_URL = "https://api.fish.audio/v1/tts"
+from . import openai_voice
+from . import voice_style
 
-
-def fish_available() -> bool:
-    return bool(config.TTS_VOICE_ID and os.environ.get("FISH_AUDIO_API_KEY"))
+voice_error = ""
+retry_at = 0.0
+preview_cancel = threading.Event()
+preview_status = ""
+preview_running = False
 
 
 _MARKUP = re.compile(r"[*_`#~<>\[\]{}|\\]")
@@ -88,47 +81,14 @@ def clean_for_tts(text: str) -> str:
     """What the voice model gets: plain spoken words. Markdown marks, emoji
     and runs of punctuation tend to make generated speech do odd things."""
     text = _EMOJI.sub("", _MARKUP.sub("", text))
+    # Keep apostrophes inside words such as "don't" and "Rocky’s".
+    text = re.sub(r'["“”„‟«»‹›‘]|(?<!\w)[\'’]|[\'’](?!\w)', "", text)
     text = re.sub(r"([!?.,])\1+", r"\1", text)      # "!!!" -> "!"
     text = re.sub(r"\.{2,}", ".", text)              # "..." -> "."
     text = re.sub(r"\s+", " ", text).strip()
     if text and text[-1] not in ".!?":
         text += "."
     return text
-
-
-def _fish_stream(text: str) -> Iterator[bytes]:
-    """Raw 16 kHz PCM from Fish Audio, yielded as the server produces it."""
-    body = json.dumps(
-        {
-            "text": text,
-            "reference_id": config.TTS_VOICE_ID,
-            "format": "pcm",          # headerless s16le at sample_rate: nothing to parse
-            "sample_rate": SAMPLE_RATE,
-            "latency": "balanced",    # a little faster to the first byte than "normal"
-            "temperature": config.TTS_TEMPERATURE,
-            "top_p": config.TTS_TOP_P,
-        }
-    ).encode()
-    headers = {
-        "Authorization": f"Bearer {os.environ['FISH_AUDIO_API_KEY']}",
-        "Content-Type": "application/json",
-    }
-    if config.TTS_MODEL:
-        headers["model"] = config.TTS_MODEL   # without it Fish uses its default model, quietly
-    req = urllib.request.Request(FISH_TTS_URL, data=body, method="POST", headers=headers)
-    # python.org builds of Python on macOS don't see the system root certs;
-    # certifi's bundle (already installed with the openai package) does.
-    ctx = ssl.create_default_context(cafile=certifi.where())
-    with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
-        carry = b""  # a chunk boundary can split a 16-bit sample in half
-        while chunk := resp.read(4096):
-            chunk = carry + chunk
-            if len(chunk) % 2:
-                chunk, carry = chunk[:-1], chunk[-1:]
-            else:
-                carry = b""
-            if chunk:
-                yield chunk
 
 
 class Biquad:
@@ -257,7 +217,7 @@ class Equalizer:
 class Leveler:
     """Streaming automatic gain: holds the voice near a steady loudness.
 
-    Fish's level wanders from sentence to sentence and within one, and audio
+    Voice level varies from sentence to sentence and within one, and audio
     streams to the speaker as it's made, so it can't be normalized after the
     fact. Each chunk (~130 ms) gets a loudness reading; a smoothed estimate
     follows it upward over ~0.3 s and downward over ~1.5 s, ignoring
@@ -286,7 +246,7 @@ class Leveler:
         self.level = config.TTS_LEVEL
         self.ceiling = config.TTS_PEAK
         self.eq = Equalizer(config.TTS_HIGHPASS_HZ, config.TTS_PRESENCE_DB, auto=config.TTS_AUTO_PRESENCE,
-                            voice=f"{config.TTS_VOICE_ID}/{config.TTS_MODEL}")
+                            voice=config.SPEECH_VOICE)
         self.env = 0.0      # loudness estimate; 0 = nothing heard yet
         self.gain = 1.0
         self.cone_limit = config.TTS_CONE_LIMIT
@@ -429,7 +389,10 @@ _WINDOWS_TTS = """
 Add-Type -AssemblyName System.Speech
 $fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.SetOutputToWaveFile($args[0], $fmt)
+if ($env:ROCKY_WINDOWS_VOICE) {
+    $s.SelectVoice($env:ROCKY_WINDOWS_VOICE)
+}
+$s.SetOutputToWaveFile($env:ROCKY_WAV_PATH, $fmt)
 $s.Speak([Console]::In.ReadToEnd())
 $s.Dispose()
 """
@@ -445,12 +408,13 @@ def _synthesize_builtin(text: str) -> bytes:
         if sys.platform == "darwin":
             cmd = ["say", "-v", config.TTS_FALLBACK_VOICE, "-o", path, "--data-format=LEI16@16000"]
         elif sys.platform == "win32":
-            cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_TTS, path]
+            cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_TTS]
         elif shutil.which("espeak-ng") or shutil.which("espeak"):
             cmd = [shutil.which("espeak-ng") or "espeak", "--stdin", "-w", path]
         else:
             raise NoBuiltinVoice("no built-in voice on this system (install espeak-ng, or set FISH_AUDIO_API_KEY)")
-        subprocess.run(cmd, input=text.encode(), check=True, timeout=60)
+        env = dict(os.environ, ROCKY_WAV_PATH=path) if sys.platform == "win32" else None
+        subprocess.run(cmd, input=text.encode(), check=True, timeout=60, env=env)
         with open(path, "rb") as f:
             wav = f.read()
     finally:
@@ -458,55 +422,74 @@ def _synthesize_builtin(text: str) -> bytes:
     return _wav_to_pcm16k(wav)
 
 
-def stream(text: str, leveler: Leveler | None = None) -> Iterator[bytes]:
-    """Rocky's words as 16 kHz mono s16le PCM chunks, yielded as they're made.
-    Fish Audio when it's set up and reachable, else the computer's own voice
-    (all at once). Loudness is steadied by `leveler` (a fresh one if none is
-    given). A saved copy goes to debug/tts/ when DEBUG_SAVE_TTS is on."""
-    acting = config.TTS_ACTING
-    plain = clean_for_tts(without_cues(text))   # the built-in voice would read cues out
-    text = clean_for_acting(text) if acting else plain
-    if not text:
+def stream(text: str, leveler: Leveler | None = None, *, voice=None, cancel=None,
+           preview=False, style=None, socket=None) -> Iterator[bytes]:
+    """Validate a whole sentence before emitting PCM so fallback cannot repeat audio."""
+    global voice_error, retry_at
+    plain = clean_for_tts(without_cues(text))
+    if not plain or (cancel and cancel.is_set()):
         return
-    leveler = leveler or Leveler()
-    parts: list[bytes] = []
-    complete = False
-    try:
-        chunks: Iterator[bytes] | None = None
-        first = b""
-        if fish_available():
-            try:
-                chunks = _fish_stream(text)
-                first = next(chunks, b"")
-            except Exception as e:  # network, auth, bad voice id... still speak
-                print(f"(fish audio failed, using the built-in voice: {e})")
-                chunks = None
-        if chunks is None:
-            try:
-                first = _synthesize_builtin(plain)
-            except NoBuiltinVoice as e:
-                print(f"(cannot speak: {e})")
+    voice = voice or config.SPEECH_VOICE
+    style = style or voice_style.PRESETS["Natural"]
+    pcm = None
+    if voice != "windows" and (preview or time.monotonic() >= retry_at):
+        try:
+            if isinstance(socket, Exception):
+                raise socket
+            pcm = openai_voice.synthesize(plain, voice, cancel, voice_style.direction(style), socket=socket)
+            pcm = voice_style.process(pcm, style)
+            if not preview:
+                voice_error = ""
+        except Exception as exc:
+            pcm = None
+            if cancel and cancel.is_set():
                 return
-        if first:
-            first = leveler.process(first)
-            parts.append(first)
-            yield first
-        if chunks is not None:
-            try:
-                for chunk in chunks:
-                    chunk = leveler.process(chunk)
-                    parts.append(chunk)
-                    yield chunk
-            except Exception as e:  # dropped mid-stream: say what we have
-                print(f"(fish audio stream cut short: {e})")
-        tail = leveler.flush()
-        if tail:
-            parts.append(tail)
-            yield tail
-        complete = True
+            reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+            if preview:
+                raise ValueError(reason) from exc
+            voice_error = f"Using system voice: {reason}"
+            print(voice_error)
+            if reason != "Voice transcript mismatch":
+                retry_at = time.monotonic() + 30
+    if cancel and cancel.is_set():
+        return
+    if pcm is None:
+        pcm = _synthesize_builtin(plain)
+        if voice == "windows":
+            pcm = voice_style.process(pcm, style)
+    leveler = leveler or Leveler()
+    audio = leveler.process(pcm) + leveler.flush()
+    if config.DEBUG_SAVE_TTS and not preview:
+        _save_clip(audio, plain)
+    if audio:
+        yield audio
+
+def preview(voice, style):
+    global preview_running, preview_status
+    try:
+        pcm = b"".join(stream("Amaze! Amaze! Amaze! You are good engineer. Fist my bump!",
+                              voice=voice, cancel=preview_cancel, preview=True, style=style))
+        if preview_cancel.is_set():
+            return
+        preview_status = "Playing " + voice
+        with subprocess.Popen([sys.executable, "-m", "brain.windows_audio", str(SAMPLE_RATE)],
+                              stdin=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+            proc.stdin.write(pcm)
+            proc.stdin.close()
+            while proc.poll() is None:
+                if preview_cancel.wait(0.05):
+                    proc.terminate()
+                    return
+            if proc.returncode:
+                raise RuntimeError("Playback failed")
+        preview_status = "Preview finished"
+    except Exception as exc:
+        preview_status = "Preview failed: " + (str(exc) if type(exc) is ValueError else type(exc).__name__)
     finally:
-        if complete and parts and config.DEBUG_SAVE_TTS:
-            _save_clip(b"".join(parts), text)
+        if preview_cancel.is_set():
+            preview_status = "Stopped"
+        preview_running = False
+
 
 
 def _save_clip(pcm: bytes, text: str) -> None:
@@ -536,12 +519,25 @@ def play(pcm: bytes) -> None:
     On macOS this uses the system player rather than sounddevice: opening an
     output stream while the mic stream is running trips CoreAudio ("cannot
     do in current context") and can hang, and afplay is a separate process
-    so it can't. Elsewhere sounddevice plays it directly (untested here)."""
+    so it can't. Windows refreshes audio devices in a separate process."""
     if not pcm:
         return
+    if sys.platform == "win32" and os.getenv("ROCKY_OUTPUT_DEVICE"):
+        # Display power changes can renumber MME devices. Enumerate afresh
+        # without restarting PortAudio in the process running the microphone.
+        for attempt in range(3):
+            result = subprocess.run(
+                [sys.executable, "-m", "brain.windows_audio", str(SAMPLE_RATE)],
+                input=pcm, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            if result.returncode != 2 or attempt == 2:
+                result.check_returncode()
+                return
+            time.sleep(0.5)
     if sys.platform != "darwin":
         import sounddevice as sd
-        sd.play(np.frombuffer(pcm, dtype=np.int16), SAMPLE_RATE, blocking=True)
+        device = os.getenv("ROCKY_OUTPUT_DEVICE")
+        sd.play(np.frombuffer(pcm, dtype=np.int16), SAMPLE_RATE, device=device, blocking=True)
         return
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         path = f.name

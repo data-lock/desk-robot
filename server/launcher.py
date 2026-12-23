@@ -430,16 +430,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self._body()
                 out = characters.draft(
                     str(body.get("name") or ""), str(body.get("description") or ""),
-                    body.get("tts_model") in characters.ACTING_MODELS, faces.EMOTIONS,
+                    False, faces.EMOTIONS,
                     base_url=env_value("LLM_BASE_URL") or "https://openrouter.ai/api/v1",
                     model=env_value("LLM_MODEL") or config.MODEL, api_key=env_value("LLM_API_KEY"))
                 return self._json(200, {"ok": True, "draft": out})
-            if path == "/launcher/characters/voice":
-                # a sample of a Fish voice as MP3, played by the page (works with the server stopped)
-                body = self._body()
-                audio = characters.voice_sample(str(body.get("voice_id") or ""), str(body.get("tts_model") or ""),
-                                                str(body.get("text") or ""), env_value("FISH_AUDIO_API_KEY"))
-                return self._reply(200, "audio/mpeg", audio)
             if path.startswith("/api/"):
                 return self._proxy_post(path)
         except ValueError as e:

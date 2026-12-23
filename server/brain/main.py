@@ -48,6 +48,10 @@ import websockets
 from . import computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
 from . import focus as focus_mode
 from . import watch as watch_mode
+from . import stats as telemetry
+from . import home_assistant
+from . import office
+from . import voice_style
 from .body import Body
 from .dance import Dancer, length as dance_length
 from .thinking import Interrupted, RobotBrain
@@ -70,6 +74,7 @@ ears: Ears | None = None
 heard: asyncio.Queue[tuple[str, float, float, float]] = asyncio.Queue()
 speech_started = asyncio.Event()  # the human began a new turn (set by the ears)
 awake_until = 0.0  # while time.time() < this, he's awake: no wake word needed
+home_followups: dict[str, float] = {}
 robot_speak_done = asyncio.Event()  # robot finished playing the last reply
 eyes = Eyes()
 head_moves: asyncio.Queue[tuple[float | None, float | None, bool]] = asyncio.Queue()
@@ -233,12 +238,14 @@ async def handle_robot(websocket: websockets.ServerConnection) -> None:
             await websocket.close(1013)
             return
         old = robot_socket
+        telemetry.stats.add(disconnects=1)
         print(f"(robot reconnected from {peer}: dropping its old connection)")
         robot_socket = None
         asyncio.create_task(old.close(1012))
     robot_socket = websocket
     robot_peer, robot_heard_at = peer, time.time()
     robot_fw = str(hello.get("fw", ""))
+    telemetry.stats.connect(hello)
     print(f"robot connected! (fw {hello.get('fw', '?')}, {peer}{robot_health(hello)})")
     pick_mic_source()
     await update_robot_mic()
@@ -290,6 +297,7 @@ async def handle_robot(websocket: websockets.ServerConnection) -> None:
                     c = float(event.get("c"))
                     if math.isfinite(c):     # NaN would make /status invalid JSON
                         eyes.temperature = c
+                        telemetry.stats.temperature(c)
                 except (TypeError, ValueError):
                     pass  # not a number; leave the last reading
                 continue
@@ -301,6 +309,7 @@ async def handle_robot(websocket: websockets.ServerConnection) -> None:
         # new connection can arrive before the old one is noticed as dead.
         if robot_socket is websocket:
             robot_socket = None
+            telemetry.stats.add(disconnects=1)
             quiet = time.time() - robot_heard_at
             print("robot disconnected" + (f" (nothing from it for {quiet:.0f} s first)" if quiet >= 3 else ""))
             pick_mic_source()
@@ -348,7 +357,7 @@ async def handle_console_line(line: str) -> bool:
         if not arg:
             print("usage: ask <question>")
             return True
-        await converse(arg)
+        await answer_user(arg)
     elif cmd == "listen":
         if ears is None:
             await start_listening()
@@ -479,6 +488,7 @@ async def set_tracking(on: bool, announce: bool = True) -> tuple[str, bytes | No
 async def fall_asleep() -> None:
     """Everything that goes with sleep: face tracking off and the head back to center (the robot centers it on
     `asleep` and its servos go quiet once they settle there), then eyes shut and the clock screen."""
+    home_followups.clear()
     if dancer is not None:
         dancer.stop()
     await stop_pictionary()
@@ -812,6 +822,10 @@ def apply_settings(s: dict) -> None:
     config.AWAKE_SECONDS = r["awake_seconds"]
     speaker_volume = r["volume"]
     speaker_out = r["speaker_out"]
+    if config.SPEECH_VOICE != r["speech_voice"]:
+        config.SPEECH_VOICE = r["speech_voice"]
+        mouth.voice_error = ""
+        mouth.retry_at = 0
     config.MIC_SOURCE = {"computer": "mac"}.get(r["mic"], r["mic"])
     config.MIC_DEVICE = r["mic_device"] or os.environ.get("MIC_DEVICE") or None
     config.CAMERA_ROTATE = r["camera_rotate"]
@@ -1004,7 +1018,7 @@ speech_now: SpeechTrack | None = None   # the reply being spoken (for the dashbo
 
 class SpokenReply:
     """One reply in flight, as a three-stage pipeline:
-    brain thread (model → sentences) → voice thread (Fish → PCM) → the speaker.
+    brain thread (model → sentences) → voice thread (speech → PCM) → the speaker.
 
     Each stage hands off through a queue, so the first sentence is being
     voiced while the model writes the second, and audio plays while the
@@ -1015,6 +1029,9 @@ class SpokenReply:
     def __init__(self, loop: asyncio.AbstractEventLoop, timeline: Timeline) -> None:
         self.loop = loop
         self.tl = timeline
+        self.voice = config.SPEECH_VOICE
+        self.style = settings.voice_style()
+        mouth.preview_cancel.set()
         self.leveler = mouth.Leveler()  # one per reply: steady loudness across its sentences
         self.sentences: queue.Queue[str | None] = queue.Queue()
         self.audio: queue.Queue[bytes | None] = queue.Queue()
@@ -1067,12 +1084,24 @@ class SpokenReply:
             self.sentences.put(None)
 
     def _voice(self) -> None:
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            # One connection per reply. Each sentence still uses conversation=none.
+            socket = None
+            if self.voice != "windows" and time.monotonic() >= mouth.retry_at and not self.cancel.is_set():
+                try:
+                    socket = stack.enter_context(mouth.openai_voice.connection())
+                except Exception as exc:
+                    socket = exc  # Let stream handle fallback without another connection timeout.
+            self._voice_sentences(socket)
+
+    def _voice_sentences(self, socket) -> None:
         try:
             while (sentence := self.sentences.get()) is not None:
                 if self.cancel.is_set():
                     continue
                 self.track.begin(mouth.without_cues(sentence))
-                for chunk in mouth.stream(sentence, self.leveler):
+                for chunk in mouth.stream(sentence, self.leveler, voice=self.voice, cancel=self.cancel, style=self.style, socket=socket):
                     if self.cancel.is_set():
                         break
                     if not self.pcm:
@@ -1126,6 +1155,9 @@ class SpokenReply:
             if ears is not None:
                 ears.muted.clear()
         self.tl.mark("done")
+        if "speaking" in self.tl.marks:
+            telemetry.stats.add(words_spoken=telemetry.words(self.text),
+                                speaking_s=self.tl.marks["done"] - self.tl.marks["speaking"])
         return True
 
     def _abort(self) -> None:
@@ -1297,6 +1329,29 @@ async def gesture_seen(name: str) -> None:
     awake_until = time.time() + config.AWAKE_SECONDS
 
 
+async def answer_user(question: str, ended_at: float | None = None, heard_at: float | None = None) -> bool:
+    """Only direct requests can operate the house. Automated prompts go straight to converse."""
+    global awake_until
+    source = "voice" if ended_at is not None else "console"
+    pending = home_followups.pop(source, 0) > time.monotonic()
+    command = home_assistant.command(question)
+    if pending and command is None:
+        if normalize(question) in ("cancel", "never mind", "nevermind", "stop", "forget it"):
+            await say("Okay.")
+            return True
+        command = question
+    if command is None:
+        return await converse(question, ended_at, heard_at)
+    computer.controller.new_turn(question)
+    answer = await asyncio.to_thread(home_assistant.process, command)
+    print(f"Home Assistant: {answer}")
+    await say(answer)
+    if not command and os.getenv("HA_TOKEN"):
+        home_followups[source] = time.monotonic() + min(config.AWAKE_SECONDS, 30)
+    awake_until = max(awake_until, time.time() + config.AWAKE_SECONDS)
+    return True
+
+
 async def converse(question: str, ended_at: float | None = None, heard_at: float | None = None,
                    interruptible: bool = True) -> bool:
     """Ask the brain, show the face, and speak the answer as it forms.
@@ -1356,6 +1411,8 @@ async def converse(question: str, ended_at: float | None = None, heard_at: float
         if config.DEBUG_TTS_CHECK and reply.pcm:
             loop.run_in_executor(None, check_tts, reply.text, b"".join(reply.pcm))
     awake_until = max(awake_until, time.time() + config.AWAKE_SECONDS)   # a drawing may keep him up longer
+    if "speaking" in tl.marks and ended_at is not None:
+        telemetry.stats.add(response_s_sum=tl.marks["speaking"] - ended_at, response_s_count=1)
     tl.report()
     return True
 
@@ -1412,6 +1469,15 @@ def console_state() -> dict:
     now = time.time()
     return {
         "robot": robot_socket is not None,
+        "stats": telemetry.snapshot,
+        "speech_voice": config.SPEECH_VOICE,
+        "voice_style": settings.voice_style(),
+        "voice_presets": voice_style.PRESETS,
+        "voice_limits": voice_style.LIMITS,
+        "voice_choices": settings.VOICES,
+        "voice_error": mouth.voice_error,
+        "preview_status": mouth.preview_status,
+        "preview_running": mouth.preview_running,
         "listening": ears is not None,
         "mic": ears.source if ears is not None else None,
         "mic_device": ears.device_name if ears is not None and ears.has_mac_mic else None,
@@ -1566,7 +1632,7 @@ async def _console_command(action: str, payload: dict) -> dict:
         if not text or len(text) > 300:
             raise ValueError("text must be 1 to 300 characters")
         print(f"console: {action} {text}")
-        asyncio.create_task(say(text) if action == "say" else converse(text))
+        asyncio.create_task(say(text) if action == "say" else answer_user(text))
     elif action == "tune":
         key = payload.get("key")
         if key not in TUNABLE:
@@ -1601,6 +1667,23 @@ async def _console_command(action: str, payload: dict) -> dict:
             note = focus.note("stopped")
             focus.stop()
             asyncio.create_task(converse(note, interruptible=False))
+    elif action == "voice_select":
+        settings.save_voice(payload.get("voice"), payload.get("style", settings.voice_style()))
+        await reload_settings()
+    elif action == "voice_preview":
+        voice = payload.get("voice")
+        if voice == "stop":
+            mouth.preview_cancel.set()
+        elif voice not in settings.VOICES:
+            raise ValueError("Invalid voice")
+        elif mouth.preview_running or speech_now or thinking:
+            raise ValueError("Wait for playback to finish")
+        else:
+            style = voice_style.validate(payload.get("style", settings.voice_style()))
+            mouth.preview_running = True
+            mouth.preview_status = "Generating preview"
+            mouth.preview_cancel.clear()
+            threading.Thread(target=mouth.preview, args=(voice, style), daemon=True).start()
     elif action == "settings_reload":
         await reload_settings()
     else:
@@ -1737,13 +1820,62 @@ async def voice_loop() -> None:
             print(f"(voice loop error, ignoring that turn: {e})")
 
 
+async def office_greeting(period: str, text: str, *, control_office: bool = True) -> None:
+    global awake_until
+    arriving = period in ("morning", "hi")
+    home_followups.clear()
+    awake_until = time.time() + config.AWAKE_SECONDS
+    intent = "welcome them back" if arriving else "say goodbye without asking a question"
+    prompt = (f"{text}\n({config.HUMAN_NAME} is {'arriving' if arriving else 'leaving'}. "
+              f"In one or two short sentences, {intent} in character. Respond naturally to their words. "
+              "Use no abilities and don't mention devices.)")
+    if arriving:
+        await wake_up()
+    else:
+        if tracker is not None and tracker.enabled:
+            await set_tracking(False)
+        await converse(prompt, interruptible=False)
+
+    async def update_office():
+        failures = []
+        if not control_office or not os.getenv("HA_OFFICE_LIGHTS"):
+            return failures
+        results = await asyncio.gather(asyncio.to_thread(office.displays, arriving),
+                                       asyncio.to_thread(office.lights, arriving), return_exceptions=True)
+        for device, result in zip(("screens", "office lights"), results):
+            if isinstance(result, Exception):
+                print(f"Office routine ({device}): {result}")
+                failures.append(device)
+        return failures
+
+    if arriving:
+        failures, _ = await asyncio.gather(update_office(), converse(prompt, interruptible=False))
+    else:
+        failures = await update_office()
+    if failures:
+        await say("I couldn't confirm the " + " or the ".join(failures) + ".")
+    if arriving:
+        awake_until = time.time() + config.AWAKE_SECONDS
+    else:
+        awake_until = 0.0
+        await fall_asleep()
+
+
 async def _handle_heard(item: tuple[str, float, float, float]) -> None:
     global awake_until
     text, started_at, ended_at, heard_at = item
+    period = office.greeting(text)
+    if period and not focus.active:
+        print(f"{config.HUMAN_NAME}: {text}")
+        eyes.last_heard = text
+        telemetry.stats.add(words_heard=telemetry.words(text), conversations=1)
+        await office_greeting(period, text)
+        return
     woke, question = strip_wake_word(text)
     if focus.active:
         # A focus session: he answers nothing (talk to people, or to yourself), only "hey Rocky, stop focus".
         if woke and any(p in normalize(question) for p in config.FOCUS_STOP_PHRASES):
+            telemetry.stats.add(words_heard=telemetry.words(text), conversations=1)
             print(f"{config.HUMAN_NAME}: {text}")
             note = focus.note("stopped")
             focus.stop()
@@ -1758,6 +1890,7 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
         return
     print(f"{config.HUMAN_NAME}: {text}")
     eyes.last_heard = text
+    telemetry.stats.add(words_heard=telemetry.words(text), conversations=1)
     watcher.heard()   # your answer to "the water is boiling!": no more reminders
     awake_until = time.time() + config.AWAKE_SECONDS  # anything you say keeps him up
     norm = normalize(text)
@@ -1787,8 +1920,10 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
         await say(lines["track_off"])
         return
     if any(p in norm for p in config.SLEEP_PHRASES):
-        # "Rocky, sleep": goodnight line, sleepy face, and only "hey Rocky"
-        # wakes him. No brain call.
+        if "goodnight" in norm or "good night" in norm:
+            await office_greeting("night", text, control_office=False)
+            return
+        # Explicit sleep commands keep their offline response.
         awake_until = 0.0
         print(f"{config.ROBOT_NAME} [sleepy]: {lines['sleep']}")
         if tracker is not None and tracker.enabled:
@@ -1812,22 +1947,23 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
         await say(lines["wake"])
         awake_until = time.time() + config.AWAKE_SECONDS
         return
-    finished = await converse(question, ended_at, heard_at)
+    finished = await answer_user(question, ended_at, heard_at)
     while not finished:
         # He was cut off while thinking: wait for the rest of the sentence
         # and answer the whole thing once.
         item = await _next_heard()
         if item is None:
             print("  (didn't catch the rest — answering what I heard)")
-            finished = await converse(question)
+            finished = await answer_user(question)
             continue
         text, started_at, ended_at, heard_at = item
         _, more = strip_wake_word(text)
         print(f"{config.HUMAN_NAME}: {text}")
         question = f"{question} {more}".strip()
         eyes.last_heard = question
+        telemetry.stats.add(words_heard=telemetry.words(more))
         awake_until = time.time() + config.AWAKE_SECONDS
-        finished = await converse(question, ended_at, heard_at)
+        finished = await answer_user(question, ended_at, heard_at)
 
 
 async def console_loop() -> None:
@@ -1894,6 +2030,7 @@ async def main() -> None:
     async with websockets.serve(handle_robot, "0.0.0.0", config.PORT, max_size=1024 * 1024,  # snapshots ~40-300 KB
                                 origins=["file://", None]):
         voice_task = asyncio.create_task(voice_loop())
+        stats_task = asyncio.create_task(telemetry.run(eyes, console_state))
         doze_task = asyncio.create_task(doze_loop())
         head_task = asyncio.create_task(head_loop())
         mic_task = asyncio.create_task(mic_watch())
@@ -1903,6 +2040,8 @@ async def main() -> None:
             await console_loop()
         finally:
             voice_task.cancel()
+            stats_task.cancel()
+            await asyncio.gather(stats_task, return_exceptions=True)
             doze_task.cancel()
             head_task.cancel()
             mic_task.cancel()

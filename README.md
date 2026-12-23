@@ -108,9 +108,7 @@ Nothing is billed while the robot is idle.
   - **OpenRouter** (the default): one key, any model, easy to switch.
   - **Anthropic**: use a Claude model directly.
   - **OpenAI**: use a GPT model directly.
-- Optionally a **Fish Audio** key for the cloned voice. Without it Rocky
-  speaks with your computer's built-in voice, which is fine for getting
-  started.
+- Optional OpenAI speech uses OPENAI_API_KEY. Select a voice in Settings.
 - Optionally an **OpenAI** key for [focus mode](#focus-mode) and
   ["tell me when"](#tell-me-when), even if your language model is elsewhere.
   It costs about 3 cents a 25-minute session.
@@ -363,6 +361,8 @@ away from the computer.
 | "Rocky, let's play Pictionary" | He draws something secret (picked at random from about 150 easy things) and you say what you think it is. One guess per drawing: he tells you right or wrong (and what it was), then draws the next. You can ask for a hint or say "I give up". "I don't want to play anymore" ends it with your score. The drawing stays up to 60 seconds while you guess, and he answers guesses without his name. He doesn't know what he drew until you guess or give up (the game checks your guess), so chatting mid-game can't give it away. Needs firmware 0.4.4. |
 | "what do you see?" | He describes the current camera frame, and only what is actually in it. |
 | "track me" / "stop tracking" | His head follows your face, or stops. |
+| "Hi Rocky" / "Good morning Rocky" | Rocky wakes up and chats in character. With HA_OFFICE_LIGHTS configured, he also turns on the office lights and wakes the displays. |
+| "Bye Rocky" / "Good night Rocky" | Rocky generates a farewell and goes to sleep. With HA_OFFICE_LIGHTS configured, he also turns off the office lights and displays. |
 | "Rocky, sleep" / "goodnight" | He says goodnight and stops listening until you say his name. His screen shows the sleep face for a few seconds, then the clock. |
 | "Rocky, help me focus for 25 minutes" | A [focus session](#focus-mode): he answers nothing until it ends, and only speaks up when you pick up your phone. "Hey Rocky, stop focus" ends it early. |
 | "Rocky, tell me when the cat comes back" | He [watches](#tell-me-when) where his head points and tells you when it happens, reminding you if you don't answer. "Rocky, stop watching" stops it. Needs the OpenAI key. |
@@ -587,16 +587,7 @@ touching code. Press **New personality**, then:
 
 1. Give it a name. The name is also the wake word ("hey Juniper"), so two
    or three syllables that aren't an everyday word work best.
-2. Pick a voice on [Fish Audio](https://fish.audio) and paste its ID (or
-   the whole address of its page). **Test voice** plays a sample on this
-   computer.
-3. Pick the voice model. **Drama 3** acts: the personality can sigh, laugh
-   or whisper, and Drama 3 performs those directions instead of reading
-   them out. **S2.1 Pro** is Fish's standard model, the one Rocky uses: a
-   steady, natural read with no acting directions. On Fish's API, Drama 3
-   costs $50 per million bytes of text ($10 on launch sale until November
-   12, 2026) and S2.1 Pro $15: about $7.50 and $2.25 per thousand replies.
-4. Describe the personality in a sentence or two and press **Write it for
+2. Describe the personality in a sentence or two and press **Write it for
    me**. Your language model writes the personality, example replies, the
    few lines said without thinking, and the ways speech-to-text tends to
    mishear the name. Edit anything, then **Save and use**.
@@ -604,7 +595,7 @@ touching code. Press **New personality**, then:
 Switching personalities restarts the server, so the conversation starts
 fresh. Rocky is always one click away. Yours are saved in
 `server/characters/` (git-ignored); **Export** one to share it and
-**Import** to load someone else's. Each one brings its own name, voice and
+**Import** to load someone else's. Each one brings its own name and
 wake words; the robot's rules (short spoken replies, honesty about the
 camera, the head, the face) are added for every personality.
 
@@ -642,15 +633,11 @@ server cuts anything past it before it is spoken.
 
 ### Change the voice
 
-Rocky's voice is a community-uploaded fan clone on
-[Fish Audio](https://fish.audio), not something this project owns. It may
-disappear one day, and it is for personal use. Open any voice's page there,
-copy the 32-character ID from the URL into `TTS_VOICE_ID` in `config.py`,
-and put your Fish key in `server/.env`.
-`TTS_TEMPERATURE` and `TTS_TOP_P` trade steadiness for expressiveness.
-Without a Fish key he uses the computer's built-in voice: on macOS,
-`TTS_FALLBACK_VOICE` picks one (`say -v ?` lists them); Windows uses its
-default voice; Linux uses `espeak-ng` if installed.
+Choose Settings > Voice. Preview plays on the computer and uses API credits for OpenAI voices.
+Save applies the selection to every personality on the next reply. Set OPENAI_API_KEY in server/.env
+and restart the brain before using OpenAI. Each sentence goes to OpenAI Realtime for AI-generated speech.
+Rocky checks the transcript before playback. Select the system voice to return to local speech.
+Windows uses ROCKY_WINDOWS_VOICE and ROCKY_OUTPUT_DEVICE if configured.
 
 The robot's speaker is tiny, so a deep voice turns into rattle. Four knobs
 in `config.py` shape the audio before it reaches the speaker: `TTS_LEVEL`
@@ -755,11 +742,9 @@ what Rocky is told he can do. A different screen driver goes near the top of
   through" in the dashboard's settings.
 - **"Brain has no key."** `LLM_API_KEY` is empty, or belongs to a different
   provider than `LLM_BASE_URL`.
-- **He answers in the computer's voice.** `FISH_AUDIO_API_KEY` is missing
-  or the voice ID is wrong. Fine for testing; set it when you want the real
-  voice.
+- **System voice instead of OpenAI:** check Settings > Voice for fallback errors.
 - **"cannot speak: no built-in voice on this system."** Linux without
-  `espeak-ng`. Install it, or set a Fish key.
+  `espeak-ng`. Install it to enable local speech.
 - **The voice rattles or sounds muffled.** Use the voice sliders under
   Settings → Advanced in the dashboard.
 - **He cuts you off, or waits too long.** Raise "Sure you're finished"
@@ -780,7 +765,7 @@ what Rocky is told he can do. A different screen driver goes near the top of
   (`turn.py`) to decide when you have finished. `thinking.py` talks to the
   model, streams the reply sentence by sentence, and gives the model two
   tools: `look` (move the head, take a picture) and `track_face`.
-  `mouth.py` turns text into audio with Fish Audio and levels it for the
+  `mouth.py` synthesizes and levels audio for the
   small speaker. `tracker.py` follows faces with OpenCV. `perception.py`
   notices faces and a wave. `focus.py` runs focus sessions, asking OpenAI's
   Decisions API about the camera frame through `decisions.py`, and `watch.py`
@@ -834,7 +819,7 @@ cd server && python -m unittest tests/test_*.py
   conversation, your name from `HUMAN_NAME`, a camera picture and the
   face note (while he's awake; turn "A picture with every question"
   off in Settings > Vision to send pictures only for visual questions) to
-  your model provider, and each reply's text to Fish Audio if configured.
+  your model provider, and each spoken sentence to OpenAI when selected.
   Speech-to-text, face tracking and perception run locally. The first run
   downloads speech and vision models from Hugging Face, GitHub and Google,
   pinned to fixed versions. The dashboard page loads nothing from
