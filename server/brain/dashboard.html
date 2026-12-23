@@ -293,7 +293,14 @@
   /* legends float so they sit inside the box, not on its border */
   fieldset > legend { float: left; width: 100%; padding: 0; }
   fieldset > legend + * { clear: both; }
-  .set { display: grid; gap: 6px; padding: 12px 0; }
+  #settingsform > .stack, #settingsform .row > select { min-width: 0; }
+  #settingsform select { max-width: 100%; }
+  .set { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 0; }
+  #voiceChoice { width: 100%; min-width: 0; }
+  #voiceSliders .field { grid-template-columns: 102px minmax(0,1fr) 56px; gap: 8px; }
+  #voiceSliders label { font-size: 13px; }
+  #voiceMessage:empty { display: none; }
+  #voiceMessage { color: var(--amber); }
   .set ~ .set { border-top: 1px dashed var(--line); }
   .set > .k, .set > label.k, .set > legend.k { padding: 0; margin-bottom: 2px; }
   .choices { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -730,6 +737,31 @@
             <div class="choices"><label><input type="radio" name="vision.stream" value="vga"> Sharp (640×480)</label>
               <label><input type="radio" name="vision.stream" value="qvga"> Light (320×240, less WiFi)</label></div></fieldset>
         </fieldset>
+
+        <fieldset class="card">
+          <legend class="label"><span>Voice</span></legend>
+          <div class="set">
+            <label class="k" for="voiceChoice">Voice to preview</label>
+            <select id="voiceChoice" aria-describedby="activeVoice"></select>
+            <p class="hint" id="activeVoice"></p>
+          </div>
+          <div class="set">
+            <label class="k" for="voicePreset">Voice style</label>
+            <select id="voicePreset"></select>
+            <details><summary>Customize voice</summary><div id="voiceSliders"></div>
+              <p class="hint">Pitch is in semitones. Expression directs OpenAI delivery.</p>
+            </details>
+          </div>
+          <div class="set">
+            <div class="row">
+              <button id="previewVoice" type="button">Preview</button>
+              <button id="stopVoice" type="button">Stop</button>
+              <button id="saveVoice" class="primary" type="button">Save voice</button>
+            </div>
+            <p class="hint">Previews play on this computer. OpenAI voices are AI-generated and use API credits.</p>
+            <p id="voiceMessage" class="hint" role="status"></p>
+          </div>
+        </fieldset>
       </div>
 
       <div class="stack">
@@ -776,6 +808,21 @@
               <option value="180">180°</option><option value="270">270° clockwise (V2 head)</option></select></div>
           <div class="set"><label class="check"><input type="checkbox" name="rocky.body_language" aria-describedby="bodyhint"> Body language</label>
             <p class="hint" id="bodyhint">Small head moves that go with how he feels while he talks, and a glance up while he thinks. He keeps still while asleep, while following your face, and while he takes a picture.</p></div>
+        </fieldset>
+
+        <fieldset class="card" id="haCard">
+          <legend class="label"><span>Home Assistant</span><span class="saved" data-saved="home_assistant"></span></legend>
+          <div class="set"><label class="check"><input type="checkbox" name="home_assistant.greetings"> Run office routines on greetings</label>
+            <p class="hint">Hi and good morning turn selected devices on. Bye and good night turn them off.</p></div>
+          <div class="set"><label class="k" for="haLights">Office light or group</label>
+            <select id="haLights" name="home_assistant.office_lights" style="width:100%"></select></div>
+          <div class="set"><label class="check"><input type="checkbox" name="home_assistant.displays"> Include Windows monitors</label>
+            <p class="hint">Turning screens off requires ScreenOff.cmd in your Documents folder.</p></div>
+          <div class="set"><label class="k" for="haPrinter">Printer time remaining</label>
+            <select id="haPrinter" name="home_assistant.print_remaining" style="width:100%"></select>
+            <p class="hint">Choose a sensor reporting hours, minutes or seconds. Rocky finds room temperatures and humidity automatically.</p></div>
+          <div class="set"><button type="button" id="haRefresh">Refresh devices</button>
+            <p class="hint" id="haStatus" role="status"></p></div>
         </fieldset>
 
         <fieldset class="card">
@@ -839,15 +886,6 @@
               <div class="set"><label class="k" for="c-name">Name</label>
                 <input type="text" id="c-name" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Juniper" aria-describedby="c-namehint">
                 <p class="hint" id="c-namehint">Also the wake word: “hey <span id="c-nameecho">…</span>”.</p></div>
-              <div class="set"><label class="k" for="c-voice">Voice</label>
-                <div class="row"><input type="text" id="c-voice" autocomplete="off" spellcheck="false" placeholder="Fish Audio voice ID, or the voice's address" aria-describedby="c-voicehint">
-                  <button type="button" id="c-test">Test voice</button></div>
-                <p class="hint" id="c-voicehint">Open a voice on <a href="https://fish.audio/discovery/" target="_blank" rel="noopener">fish.audio</a> and copy the long ID from its address, or paste the whole address. Test voice plays a sample here on this computer.</p></div>
-              <fieldset class="set"><legend class="k">Voice model</legend>
-                <div class="choices"><label><input type="radio" name="c-model" value="drama-3"> Drama 3 (acts: sighs, laughs, whispers)</label>
-                  <label><input type="radio" name="c-model" value=""> S2.1 Pro (standard: steady, natural reading)</label></div>
-                <p class="hint">Drama 3 performs short directions the personality writes into its replies, like [small laugh] or &lt;whisper&gt;…&lt;/whisper&gt;. S2.1 Pro is Fish's standard model, the one Rocky uses: a calm, consistent read of the words with no acting directions.</p>
-                <p class="hint">Cost (Fish Audio's API, per million bytes of text, about 12 hours of speech): <b>Drama 3</b> $50, on sale for $10 until Nov 12, 2026, so about $7.50 per thousand replies ($1.50 on sale). <b>S2.1 Pro</b> $15, about $2.25 per thousand replies. A reply is about 150 bytes.</p></fieldset>
               <div class="set"><label class="k" for="c-desc">Describe the personality</label>
                 <textarea id="c-desc" rows="4" maxlength="1000" placeholder="A dramatic old sea captain who's suspicious of technology and tells too many stories about the sea."></textarea>
                 <div class="row"><button type="button" class="primary" id="c-draft">Write it for me</button></div>
@@ -1539,7 +1577,7 @@ const FaceKit = (() => {
   // ── the conversation, word by word: his words appear as his voice says them (status.speech gives his sentences
   //    and where each sits in the audio; the words of a sentence are spread over it by their length), yours type
   //    out once he has understood you ──
-  const words = { speech: null, at: 0, heard: null, heardAt: 0, typed: true, said: "", shown: { heard: null, said: null } };
+  const words = { speech: null, at: 0, heard: "", heardAt: 0, typed: true, said: "", shown: { heard: null, said: null } };
   const TYPE_MS = 60;   // per word, typing out what you said
   function takeWords(s) {
     words.speech = s.speech || null; words.at = performance.now(); words.said = s.last_said || "";
@@ -1711,6 +1749,16 @@ const FaceKit = (() => {
   let pcSeen;   // the last computer action already shown (undefined until the first status)
   function render(s) {
     status = s;
+    if (s.speech_voice) {
+      fillVoices(s.voice_choices, s.speech_voice);
+      if (s.voice_presets) initVoiceStyle(s);
+      $("activeVoice").textContent = "Active voice: " + voiceLabel(s.speech_voice) +
+        (s.voice_style ? " · " + presetName(s.voice_style) : "");
+      $("voiceMessage").textContent = [s.preview_status, s.voice_error].filter(Boolean).join(" / ");
+      $("previewVoice").disabled = !!(s.preview_running || s.thinking || s.speaking);
+      $("stopVoice").disabled = !s.preview_running;
+      $("saveVoice").disabled = !!s.preview_running;
+    }
     const pc = s.computer?.last;
     if (pc && pcSeen !== undefined && pc[1] !== pcSeen) toast(`${NAME} on your computer: ${pc[0]}`);
     pcSeen = pc ? pc[1] : null;
@@ -1783,7 +1831,37 @@ const FaceKit = (() => {
   }
   function controls() { return [...document.querySelectorAll("#settingsform [name], #advanced [name]")]; }
 
+  let haDevices = {};
+  function fillDevices(ha) {
+    for (const [key, id] of [["office_lights", "haLights"], ["print_remaining", "haPrinter"]]) {
+      const picker = $(id), selected = ha[key], choices = haDevices[key] || [];
+      picker.replaceChildren(new Option("None", ""));
+      for (const [entity, label] of choices)
+        picker.add(new Option(label === entity ? entity : label + " / " + entity, entity));
+      if (selected && !choices.some(([entity]) => entity === selected))
+        picker.add(new Option(selected + " (saved)", selected));
+      picker.value = selected;
+    }
+  }
+  async function loadDevices() {
+    if (!cfg?.settings?.home_assistant || $("haRefresh").disabled) return;
+    $("haRefresh").disabled = true;
+    $("haStatus").textContent = "Looking for devices...";
+    try {
+      const response = await fetch("/launcher/home-devices");
+      if (!response.ok) throw new Error();
+      haDevices = await response.json();
+      fillDevices(cfg.settings.home_assistant);
+      $("haStatus").textContent = "Connected to Home Assistant";
+    } catch {
+      $("haStatus").textContent = "Check HA_URL and HA_TOKEN in server/.env, then refresh devices.";
+    } finally { $("haRefresh").disabled = false; }
+  }
+  $("haRefresh").onclick = loadDevices;
+
   function fill(s) {
+    $("haCard").hidden = !s.home_assistant;
+    if (s.home_assistant) fillDevices(s.home_assistant);
     cfg.settings = s;
     for (const el of controls()) {
       const [sec, key] = el.name.split(".");
@@ -1828,11 +1906,82 @@ const FaceKit = (() => {
   };
   $("micscan").onclick = () => loadMics().then(() => toast(mics.length ? `Found ${mics.length} mic${mics.length > 1 ? "s" : ""} on this computer` : "No mics found on this computer"));
 
+  function voiceLabel(id) {
+    return id === "windows" ? "System voice (David on this PC)" : "OpenAI / " + id[0].toUpperCase() + id.slice(1);
+  }
+  let styleDraft, presets;
+  function presetName(style) {
+    return Object.keys(presets).find(name =>
+      Object.entries(presets[name]).every(([key, value]) => style[key] === value)) || "Custom";
+  }
+  function initVoiceStyle(s) {
+    if (styleDraft) return;
+    presets = s.voice_presets;
+    styleDraft = {...s.voice_style};
+    const picker = $("voicePreset");
+    const labels = {speed:"Speed", pitch:"Pitch", harmony:"Harmonics", metal:"Metallic tone",
+                    chorus:"Chorus", reverb:"Reverb", expression:"Expression"};
+    for (const name of [...Object.keys(presets), "Custom"]) picker.add(new Option(name, name));
+    picker.value = presetName(styleDraft);
+    function showSliders() {
+      $("voiceSliders").replaceChildren();
+      for (const [key,label] of Object.entries(labels)) {
+        const row = document.createElement("div");
+        row.className = "field";
+        const id = "voice-" + key;
+        const [min,max] = s.voice_limits[key];
+        row.innerHTML = '<label for="' + id + '">' + label + '</label><input id="' + id +
+          '" type="range"><output class="v" for="' + id + '"></output>';
+        const input = row.querySelector("input");
+        Object.assign(input,{min,max,step:key === "speed" ? 0.05 : 1,value:styleDraft[key]});
+        function display() {
+          paintRange(input);
+          row.lastElementChild.textContent = input.value + (key === "speed" ? "×" : key === "pitch" ? " st" : "%");
+        }
+        input.oninput = () => {
+          styleDraft[key] = +input.value;
+          picker.value = presetName(styleDraft);
+          display();
+        };
+        display();
+        $("voiceSliders").append(row);
+      }
+    }
+    picker.onchange = () => {
+      if (status?.preview_running) previewVoice("stop");
+      if (presets[picker.value]) styleDraft = {...presets[picker.value]};
+      $("voiceSliders").parentElement.open = picker.value === "Custom";
+      showSliders();
+    };
+    showSliders();
+  }
+  async function previewVoice(id) {
+    try {
+      await post("/api/voice_preview", {voice: id, style: styleDraft});
+    } catch (e) { toast(e.message, true); }
+  }
+  $("previewVoice").onclick = () => previewVoice($("voiceChoice").value);
+  $("stopVoice").onclick = () => previewVoice("stop");
+  $("voiceChoice").onchange = () => { if (status?.preview_running) previewVoice("stop"); };
+  function fillVoices(choices, selected) {
+    const picker = $("voiceChoice");
+    if (!choices || picker.options.length) return;
+    for (const id of choices) picker.add(new Option(voiceLabel(id), id));
+    picker.value = selected;
+  }
+  $("saveVoice").onclick = async () => {
+    try {
+      await post("/api/voice_select", {voice: $("voiceChoice").value, style: styleDraft});
+      toast("Voice saved");
+    } catch (e) { toast(e.message, true); }
+  };
+
   async function loadSettings() {
     try {
       const r = await fetch("/launcher/settings");
       if (!r.ok) throw new Error();
       cfg = await r.json();
+      fillVoices(cfg.schema.rocky.speech_voice?.choices, cfg.settings.rocky.speech_voice);
       $("comptz").textContent = cfg.computer_timezone;
       $("spotifynote").textContent = cfg.spotify_key
         ? "Key found: he can find a song, artist, album or playlist and play it, and tell you what's playing."
@@ -1844,6 +1993,7 @@ const FaceKit = (() => {
       }
       fill(cfg.settings);
       loadMics();
+      loadDevices();
     } catch { /* not served by the launcher: the notice says so */ }
   }
   function valueOf(el) {
@@ -2244,7 +2394,6 @@ const FaceKit = (() => {
   const cstate = { list: [], active: "rocky", sel: "rocky", isNew: false, saved: null, dirty: false, external: false };
   const charOf = id => cstate.list.find(c => c.id === id);
   const LINE_KEYS = ["wake", "sleep", "track_on", "track_off"];
-  const MODEL_NAMES = { "": "S2.1 Pro", "drama-3": "Drama 3" };
   async function loadChars(selectId) {
     try {
       const r = await fetch("/launcher/characters");
@@ -2265,7 +2414,7 @@ const FaceKit = (() => {
       b.setAttribute("aria-pressed", !cstate.isNew && c.id === cstate.sel);
       const name = document.createElement("span"); name.className = "pname"; name.textContent = c.character.name;
       const tags = document.createElement("span"); tags.className = "ptags";
-      tags.textContent = [c.id === cstate.active ? "In use" : "", c.builtin ? "Built-in" : "Yours", MODEL_NAMES[c.character.tts_model] || ""].filter(Boolean).join(" · ");
+      tags.textContent = [c.id === cstate.active ? "In use" : "", c.builtin ? "Built-in" : "Yours"].filter(Boolean).join(" / ");
       if (c.id === cstate.active) tags.classList.add("on");
       b.append(name, tags);
       b.onclick = () => selectChar(c.id);
@@ -2288,21 +2437,20 @@ const FaceKit = (() => {
     markCharDirty(false);
   }
   function blankChar() {
-    return { name: "", description: "", voice_id: "", tts_model: "drama-3", prompt: "", examples: "",
+    return { name: "", description: "", prompt: "", examples: "",
              lines: { wake: "", sleep: "", track_on: "", track_off: "" }, wake_words: [] };
   }
   function newChar() {
     if (!confirmCharDiscard()) return;
     cstate.isNew = true; cstate.sel = null;
     for (const b of $("charlist").children) b.setAttribute("aria-pressed", false);
-    $("chartitle").textContent = "New personality"; $("chardesc").textContent = "Name it, pick a voice, describe it, then press Write it for me.";
+    $("chartitle").textContent = "New personality"; $("chardesc").textContent = "Name it, describe it, then press Write it for me.";
     $("charactions").hidden = true; $("charform").hidden = false;
     fillCharForm(blankChar()); markCharDirty(false); $("c-name").focus();
   }
   function fillCharForm(ch) {
     cstate.saved = JSON.parse(JSON.stringify(ch));
-    $("c-name").value = ch.name; $("c-voice").value = ch.voice_id; $("c-desc").value = ch.description || "";
-    for (const r of document.getElementsByName("c-model")) r.checked = r.value === (ch.tts_model || "");
+    $("c-name").value = ch.name; $("c-desc").value = ch.description || "";
     $("c-prompt").value = ch.prompt; $("c-examples").value = ch.examples || "";
     for (const k of LINE_KEYS) $("c-l-" + k).value = ch.lines?.[k] || "";
     $("c-wake").value = (ch.wake_words || []).join("\n");
@@ -2310,8 +2458,7 @@ const FaceKit = (() => {
     nameEcho();
   }
   function charFromForm() {
-    const model = [...document.getElementsByName("c-model")].find(r => r.checked)?.value ?? "";
-    return { name: $("c-name").value.trim(), description: $("c-desc").value.trim(), voice_id: $("c-voice").value.trim(), tts_model: model,
+    return { name: $("c-name").value.trim(), description: $("c-desc").value.trim(),
              prompt: $("c-prompt").value.trim(), examples: $("c-examples").value.trim(),
              lines: Object.fromEntries(LINE_KEYS.map(k => [k, $("c-l-" + k).value.trim()])),
              wake_words: $("c-wake").value.split("\n").map(w => w.trim()).filter(Boolean) };
@@ -2403,7 +2550,7 @@ const FaceKit = (() => {
     if ((ch.prompt || ch.examples) && !confirm("Replace what's written on the right with a new draft?")) return;
     b.disabled = true; b.textContent = "Writing…";
     try {
-      const j = await post("/launcher/characters/draft", { name: ch.name, description: ch.description, tts_model: ch.tts_model });
+      const j = await post("/launcher/characters/draft", { name: ch.name, description: ch.description });
       const d = j.draft;
       $("c-prompt").value = d.prompt; $("c-examples").value = d.examples;
       for (const k of LINE_KEYS) $("c-l-" + k).value = d.lines[k] || "";
@@ -2411,22 +2558,6 @@ const FaceKit = (() => {
       markCharDirty(true); toast("Written · read it over, then Save");
     } catch (e) { toast(e.message, true); }
     b.disabled = false; b.textContent = "Write it for me";
-  };
-  let sample = null;
-  $("c-test").onclick = async () => {
-    const ch = charFromForm(), b = $("c-test");
-    const first = ch.examples.split("\n").map(l => l.replace(/^\s*\[\w+\]\s*/, "").trim()).find(Boolean);
-    const text = first || `Hi! I'm ${ch.name || "your new robot"}. This is how I sound.`;
-    b.disabled = true; b.textContent = "Loading…";
-    try {
-      const r = await fetch("/launcher/characters/voice", { method: "POST", headers: { "Content-Type": "application/json", "X-Rocky-Console": "1" },
-                                                           body: JSON.stringify({ voice_id: ch.voice_id, tts_model: ch.tts_model, text }) });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      if (sample) { sample.pause(); URL.revokeObjectURL(sample.src); }
-      sample = new Audio(URL.createObjectURL(await r.blob()));
-      await sample.play();
-    } catch (e) { toast(e.message, true); }
-    b.disabled = false; b.textContent = "Test voice";
   };
   window.addEventListener("beforeunload", ev => { if (cstate.dirty) { ev.preventDefault(); ev.returnValue = ""; } });
 

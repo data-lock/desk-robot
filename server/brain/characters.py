@@ -73,8 +73,8 @@ def clean(ch) -> dict:
     if name.lower() == DEFAULT:
         raise ValueError("Rocky is taken: he's the built-in one")
     vid = voice_id(ch.get("voice_id"))
-    if not vid:
-        raise ValueError("the voice ID is the 32 letters and digits in the voice's address on fish.audio")
+    if ch.get("voice_id") and not vid:
+        raise ValueError("Invalid legacy voice ID")
     model = ch.get("tts_model") or ""
     if model not in TTS_MODELS:
         raise ValueError(f"voice model must be one of: {', '.join(m or 'default' for m in TTS_MODELS)}")
@@ -298,29 +298,3 @@ def _ssl():
         return ssl.create_default_context(cafile=certifi.where())
     except ImportError:
         return None
-
-
-def voice_sample(voice: str, model: str, text: str, api_key: str, timeout: float = 30) -> bytes:
-    """A short MP3 of `text` in this voice, for the dashboard's Test voice button."""
-    vid = voice_id(voice)
-    if not vid:
-        raise ValueError("paste the voice ID (or the voice's address on fish.audio) first")
-    if model not in TTS_MODELS:
-        raise ValueError("unknown voice model")
-    if not api_key:
-        raise ValueError("no FISH_AUDIO_API_KEY in server/.env")
-    text = _text(text, 300, "sample text") or "Hello! This is how I sound."
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    if model:
-        headers["model"] = model
-    body = {"text": text, "reference_id": vid, "format": "mp3"}
-    req = urllib.request.Request("https://api.fish.audio/v1/tts", data=json.dumps(body).encode(), method="POST",
-                                 headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl()) as r:
-            return r.read()
-    except urllib.error.HTTPError as e:
-        hint = " (check the voice ID)" if e.code in (400, 404) else ""
-        raise ValueError(f"Fish Audio said no (HTTP {e.code}){hint}")
-    except OSError as e:
-        raise ValueError(f"couldn't reach Fish Audio: {e}")

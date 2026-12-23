@@ -60,13 +60,6 @@ PORT = 8765
 
 # Rocky's voice and how much he says. The character itself (system prompt,
 # canned lines) is in personality.py.
-#   TTS_VOICE_ID  Fish Audio (fish.audio) voice: open the voice's page on the
-#                 site and copy the 32-char ID from the URL. Needs
-#                 FISH_AUDIO_API_KEY in server/.env.
-#   TTS_TEMPERATURE / TTS_TOP_P
-#                 Fish generation settings. Lower = steadier, fewer
-#                 hallucinated sounds/laughs/extra words (a known quirk of
-#                 generated speech); higher = more expressive. Fish's
 #                 defaults are 0.7 / 0.7.
 #   REPLY_MAX_SENTENCES
 #                 the prompt asks for at most this many, and the server cuts
@@ -83,11 +76,8 @@ PORT = 8765
 #                 Lifts a muffled voice; too much sounds thin and hissy.
 # The console page has sliders for level / bass cut / presence that apply
 # live; set the winners here to keep them.
-TTS_VOICE_ID = "6dd07916890445e59c5f019ad0fc7879"
-TTS_MODEL = ""    # Fish's model (its `model` header): "" = Fish's default, "drama-3" = Drama 3. A character sets its own
-TTS_ACTING = False  # the voice model performs [directions] and <whisper>...</whisper> (Drama 3), so they're kept in
-TTS_TEMPERATURE = 0.4
-TTS_TOP_P = 0.6
+SPEECH_VOICE = _settings.load()["rocky"]["speech_voice"]
+TTS_ACTING = False
 REPLY_MAX_SENTENCES = 3
 TTS_LEVEL = 0.12
 TTS_HIGHPASS_HZ = 300.0
@@ -104,10 +94,8 @@ TTS_AUTO_PRESENCE = True
 TTS_CLARITY_DB = -1.5
 TTS_AUTO_PRESENCE_MAX = 6.0
 
-# Text-to-speech. The voice comes from Fish Audio (TTS_VOICE_ID above).
-TTS_FALLBACK_VOICE = "Fred"  # built-in voice used until Fish Audio is set up: a macOS `say`
-                             # voice name (`say -v ?` lists them); Windows and Linux use their default
-# Loudness. Fish's level wanders from line to line, so the audio goes through
+TTS_FALLBACK_VOICE = "Fred"  # macOS system voice
+# Level speech across sentences with
 # an automatic gain control (mouth.Leveler) that holds it near TTS_LEVEL
 # (RMS, 0..1) using at most TTS_MAX_GAIN of boost, with a soft limiter on
 # the peaks. 0.12 / 6.0 are the values of the original build (2026-09-06),
@@ -139,9 +127,6 @@ WAKE_PHRASES = [  # what speech-to-text tends to hear for "hey Rocky"
     "hey ricky",
 ]
 if CHARACTER:
-    TTS_VOICE_ID = CHARACTER["voice_id"]
-    TTS_MODEL = CHARACTER["tts_model"]
-    TTS_ACTING = TTS_MODEL in _characters.ACTING_MODELS
     WAKE_PHRASES = CHARACTER["wake_words"]
 STT_MODEL = "base.en"    # faster-whisper model: base.en ~0.3 s per utterance on an Apple
                          # Silicon Mac, small.en hears a little better but takes ~1 s

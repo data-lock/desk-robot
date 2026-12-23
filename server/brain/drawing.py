@@ -22,7 +22,8 @@ import numpy as np
 import openai
 
 from . import config
-from .thinking import reasoning_switch
+from .thinking import reasoning_switch, token_limit
+from . import stats
 
 W, H = 128, 64
 
@@ -73,8 +74,9 @@ def strokes_for(subject: str, rules: str = "") -> list[dict]:
     """Ask the model to draw `subject` (`rules`: more instructions, like GAME_RULES). Blocking (run it in an
     executor). Raises if it couldn't."""
     reply = get_client().chat.completions.create(
-        model=config.DRAW_MODEL or config.MODEL, max_tokens=4000, extra_body=reasoning_switch(),
+        model=config.DRAW_MODEL or config.MODEL, **token_limit(4000), extra_body=reasoning_switch(),
         messages=[{"role": "user", "content": prompt_for(subject, rules)}])
+    stats.usage(reply, config.DRAW_MODEL or config.MODEL)
     strokes = clean(parse(reply.choices[0].message.content or ""))
     if reply.choices[0].finish_reason == "length":
         print(f"  (drawing of {subject!r} was cut off at max_tokens: {len(strokes)} strokes made it)")

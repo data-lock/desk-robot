@@ -15,7 +15,8 @@ import time
 
 from . import config
 from .drawing import get_client
-from .thinking import reasoning_switch
+from .thinking import reasoning_switch, token_limit
+from . import stats
 
 # Things that read at 128x64 in a few strokes, and that people name in one or two words.
 WORDS = [
@@ -132,8 +133,9 @@ def names(secret: str | None, sentence: str) -> bool:
 
 def _ask(prompt: str, max_tokens: int) -> str:
     reply = get_client().chat.completions.create(
-        model=config.MODEL, max_tokens=max_tokens, extra_body=reasoning_switch(),
+        model=config.MODEL, **token_limit(max_tokens), extra_body=reasoning_switch(),
         messages=[{"role": "user", "content": prompt}])
+    stats.usage(reply, config.MODEL)
     return (reply.choices[0].message.content or "").strip()
 
 
