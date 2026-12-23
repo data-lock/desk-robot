@@ -10,6 +10,10 @@ and speaks the reply through the robot's speaker.
 
 ## Versions
 
+This fork builds on upstream V2.2. See [Unreleased](CHANGELOG.md#unreleased)
+for the changes in this branch and [upgrading](#upgrading-an-existing-installation)
+if you already run Rocky.
+
 **This README is for V2**, the current robot: a 3D-printed neck and head, a
 bigger screen, and the speaker in the head. **V1**, the first build with an
 off-the-shelf pan-tilt bracket and a breadboard (no 3D printing), is frozen
@@ -26,7 +30,9 @@ See [Make it your own](#make-it-your-own).
 
 **What it can do**
 
-- Wake on its name, listen, and answer with a spoken reply in a cloned voice.
+- Wake on its name, listen, and answer with the [system voice or an OpenAI voice](#change-the-voice).
+- [Connect Home Assistant](#optional-home-assistant-setup) to control lights,
+  ask about room sensors and check how much time a print has left.
 - Show twelve expressions on its face, in a look you pick or design, blink,
   and doze off when ignored.
 - Turn and nod its head, follow your face, and look where you ask.
@@ -98,20 +104,17 @@ Nothing is billed while the robot is idle.
 **On the computer side.**
 
 - A Mac, Windows PC, or Linux machine on the same WiFi as the robot. It was
-  built and tested on an Apple Silicon Mac. Windows and Linux use the same
-  code except for the built-in fallback voice and speaker playback, which
-  have their own paths that nobody has run yet. If you're the first, say how
-  it went. On Linux, install `espeak-ng` for the fallback voice.
+  originally ran on an Apple Silicon Mac. On Linux, install `espeak-ng`
+  for local speech. Windows monitor control is optional.
 - Python 3.13, which is what this was built and tested with.
 - PlatformIO for flashing the firmware (installed below).
 - A language-model API key. Any one of these works:
   - **OpenRouter** (the default): one key, any model, easy to switch.
   - **Anthropic**: use a Claude model directly.
   - **OpenAI**: use a GPT model directly.
-- Optional OpenAI speech uses OPENAI_API_KEY. Select a voice in Settings.
-- Optionally an **OpenAI** key for [focus mode](#focus-mode) and
-  ["tell me when"](#tell-me-when), even if your language model is elsewhere.
-  It costs about 3 cents a 25-minute session.
+- An optional `OPENAI_API_KEY` for [speech](#change-the-voice),
+  [focus mode](#focus-mode) and ["tell me when"](#tell-me-when).
+  These features use API credits even if your language model is elsewhere.
 
 **Skills.** Basic through-hole soldering, and the patience to read
 [Wire it up](#wire-it-up) before powering anything on.
@@ -258,8 +261,7 @@ Open `server/.env` and fill in:
 - `HUMAN_NAME`: what Rocky should call you.
 - `ROBOT_TOKEN`: any random string. The robot will need the same one. Make
   one with `python3 -c "import secrets; print(secrets.token_hex(16))"`.
-- `FISH_AUDIO_API_KEY`: optional, for the cloned voice.
-- `OPENAI_API_KEY`: optional, for [focus mode](#focus-mode) and ["tell me when"](#tell-me-when).
+- `OPENAI_API_KEY`: optional, for [speech](#change-the-voice), [focus mode](#focus-mode) and ["tell me when"](#tell-me-when).
 
 Then start the dashboard, from the `server` folder:
 
@@ -322,11 +324,58 @@ To have the dashboard there whenever you log in, run
 The brain also serves the Live part on <http://localhost:8767/> by itself,
 without settings or server buttons.
 
+### Upgrading an existing installation
+
+1. Stop the brain and close the old launcher. In `server/`, activate your
+   existing virtual environment and run `python -m pip install -r requirements.txt`.
+2. Keep your existing `.env`. Use `.env.example` as a reference for new
+   connection settings. You can remove the old Fish Audio key.
+3. Run `python launcher.py` and refresh the [dashboard](http://localhost:8766/#settings).
+   Start the brain before previewing a voice.
+4. If you previously set `HA_OFFICE_LIGHTS` or `HA_PRINT_REMAINING`, check
+   the two dropdowns below. Select any missing devices and enable the
+   routines you want. Once verified, remove those entries and any old room
+   aliases or temperature overrides from `.env`. The new code ignores them.
+
 ### Optional Home Assistant setup
 
-Set `HA_URL` and `HA_TOKEN` in `server/.env` and restart the brain. In **Settings > Home Assistant**, choose an office light or light group and enable greeting routines. Windows monitor control is optional and uses `Documents/ScreenOff.cmd` to turn screens off. Anyone within earshot can trigger enabled routines. For printer estimates, choose a remaining-time sensor with units of `h`, `min` or `s`. These choices stay in the local, Git-ignored `server/settings.json`.
+1. Set `HA_URL` to your Home Assistant base URL and `HA_TOKEN` to a
+   long-lived access token in `server/.env`. Restart the brain after
+   changing either value. Use HTTPS if your instance supports it.
+2. Open **Settings > Home Assistant** and click **Refresh devices**.
+   The launcher reads the entity list directly from Home Assistant.
+   The dashboard receives eligible entity IDs and labels. Choices save
+   automatically in the Git-ignored `server/settings.json`.
+3. Pick an **Office light or group** and turn on **Run office routines on
+   greetings**. Choose **None** to skip lights. **Include Windows monitors**
+   works independently of the light selection while routines are enabled.
+   See [Windows setup](docs/computer-control-windows.md#office-greetings).
+4. For **Printer time remaining**, choose a duration sensor reporting
+   `h`, `min` or `s`. A finish timestamp will not appear. Try
+   "Rocky, how much time is left on my print?" This works even with
+   greeting routines off.
 
-If upgrading from environment-based device settings, reselect your devices here and remove the old device entries from `.env`. Expose room sensors to Assist for temperature and humidity questions. Rocky queries live context through MCP and falls back to Assist when it cannot identify a unique reading.
+For room readings, expose sensors to Assist and give them distinct names.
+Try "Rocky, what is the temperature in the office?" Rocky looks for a
+unique match in Home Assistant's MCP live context. If that fails, he
+passes the request to Assist. General light commands also go to Assist.
+Greeting routines call the selected light directly through the REST API.
+
+If the list is empty, check the URL, token, permissions and sensor units,
+then refresh. A saved ID can remain visible when discovery fails.
+Clearing a dropdown with **None** removes the saved selection.
+
+### Optional MQTT statistics
+
+Rocky stores daily totals in `server/rocky-stats.sqlite3`. Leave `MQTT_HOST`
+empty to keep statistics local. MQTT is optional for all voice commands.
+
+To publish statistics, set `MQTT_HOST` and `MQTT_PORT` in `server/.env`.
+Add `MQTT_USERNAME` and `MQTT_PASSWORD` if required. For TLS, set
+`MQTT_TLS=true` and use the broker's TLS port (often `8883`). Restart the
+brain. With MQTT discovery enabled in Home Assistant, look for **Rocky**.
+The brain publishes live readings and daily and lifetime totals to
+`desk_robot/rocky/state`, with availability at `desk_robot/rocky/availability`.
 
 ## Connect the robot to the brain
 
@@ -367,8 +416,8 @@ away from the computer.
 | "Rocky, let's play Pictionary" | He draws something secret (picked at random from about 150 easy things) and you say what you think it is. One guess per drawing: he tells you right or wrong (and what it was), then draws the next. You can ask for a hint or say "I give up". "I don't want to play anymore" ends it with your score. The drawing stays up to 60 seconds while you guess, and he answers guesses without his name. He doesn't know what he drew until you guess or give up (the game checks your guess), so chatting mid-game can't give it away. Needs firmware 0.4.4. |
 | "what do you see?" | He describes the current camera frame, and only what is actually in it. |
 | "track me" / "stop tracking" | His head follows your face, or stops. |
-| "Hi Rocky" / "Good morning Rocky" | Rocky wakes up and chats in character. With HA_OFFICE_LIGHTS configured, he also turns on the office lights and wakes the displays. |
-| "Bye Rocky" / "Good night Rocky" | Rocky generates a farewell and goes to sleep. With HA_OFFICE_LIGHTS configured, he also turns off the office lights and displays. |
+| "Hi Rocky" / "Good morning Rocky" | Rocky wakes up and chats in character. Enabled [office routines](#optional-home-assistant-setup) turn on the selected lights and wake configured monitors. |
+| "Bye Rocky" / "Good night Rocky" | Rocky generates a farewell and goes to sleep. Enabled office routines turn off the selected lights and monitors. |
 | "Rocky, sleep" / "goodnight" | He says goodnight and stops listening until you say his name. His screen shows the sleep face for a few seconds, then the clock. |
 | "Rocky, help me focus for 25 minutes" | A [focus session](#focus-mode): he answers nothing until it ends, and only speaks up when you pick up your phone. "Hey Rocky, stop focus" ends it early. |
 | "Rocky, tell me when the cat comes back" | He [watches](#tell-me-when) where his head points and tells you when it happens, reminding you if you don't answer. "Rocky, stop watching" stops it. Needs the OpenAI key. |
@@ -639,11 +688,21 @@ server cuts anything past it before it is spoken.
 
 ### Change the voice
 
-Choose Settings > Voice. Preview plays on the computer and uses API credits for OpenAI voices.
-Save applies the selection to every personality on the next reply. Set OPENAI_API_KEY in server/.env
-and restart the brain before using OpenAI. Each sentence goes to OpenAI Realtime for AI-generated speech.
-Rocky checks the transcript before playback. Select the system voice to return to local speech.
-Windows uses ROCKY_WINDOWS_VOICE and ROCKY_OUTPUT_DEVICE if configured.
+The system voice works without a speech API key. To try OpenAI speech,
+set `OPENAI_API_KEY` in `server/.env` and restart the brain.
+
+1. With the brain running, open **Settings > Voice**. Choose a voice and
+   try **Natural**, **Eridian** or **Robotic**. Open **Customize voice**
+   to adjust speed, pitch, harmonics, metallic tone, chorus, reverb or expression.
+2. Click **Preview** to listen on the computer. OpenAI previews use API credits.
+3. Click **Save voice** to apply the choice to every personality on the next
+   reply. Rocky keeps the voice and style in `server/speech-voice.json`.
+
+For AI-generated speech, Rocky sends each sentence to OpenAI Realtime and
+checks the returned transcript before playback. If synthesis fails or the
+words differ, Rocky uses the system voice for that sentence. Check the Voice
+panel for the reason. On Windows, `ROCKY_WINDOWS_VOICE` and
+`ROCKY_OUTPUT_DEVICE` optionally select the local voice and playback device.
 
 The robot's speaker is tiny, so a deep voice turns into rattle. Four knobs
 in `config.py` shape the audio before it reaches the speaker: `TTS_LEVEL`
@@ -813,15 +872,18 @@ cd server && python -m unittest tests/test_*.py
   the LAN (`LIVE_VIEW_BIND` in `config.py`) would let anyone on your WiFi
   watch the camera and read transcripts; its controls still answer this
   computer only. Other user accounts on this computer can open it too.
-- **Voice is unauthenticated by design.** Anyone in earshot can say "hey
-  Rocky". All he can do is move his head and spend a fraction of a cent,
-  plus, if you switch on computer control, open the sites, apps, music and
-  Shortcuts on your lists (no typing, clicking or buying). A Shortcut only
-  runs after he asks and the next thing said to him starts with a yes. With
-  an OpenAI key, anyone can also start a focus session or a "tell me when"
+- **Anyone within earshot can trigger enabled actions.** Greetings can
+  control lights and monitors. Other spoken requests can reach devices
+  exposed to Assist. Limit token permissions and exposed devices accordingly.
+  Computer control also allows access to configured apps, sites and
+  Shortcuts. With an OpenAI key, anyone can also start a focus session or a "tell me when"
   watch, which sends camera pictures to OpenAI until it ends (at most 3
   hours, about 25 cents) or someone stops it.
-- **What leaves your computer:** each question sends the transcript, the recent
+- **Home Assistant and MQTT.** Home Assistant receives routed requests.
+  If enabled, MQTT publishes activity and presence counts alongside device
+  readings. These can reveal routines. Restrict broker access. The statistics
+  database does not store transcripts, pictures or audio.
+- **What leaves your computer:** a language-model request sends the transcript, the recent
   conversation, your name from `HUMAN_NAME`, a camera picture and the
   face note (while he's awake; turn "A picture with every question"
   off in Settings > Vision to send pictures only for visual questions) to

@@ -1,5 +1,19 @@
 # Computer control on Windows
 
+## Office greetings
+
+In **Settings > Home Assistant**, enable **Run office routines on greetings**
+and **Include Windows monitors**. This works independently of the general
+computer control switch. Leave the office light set to **None** for monitors only.
+
+"Hi Rocky" and "Good morning Rocky" reset the Windows display idle timer.
+"Bye Rocky" and "Good night Rocky" run `ScreenOff.cmd` from the
+`Documents` folder under your home directory. Supply your own trusted script
+before enabling this option. Rocky reports a failure if the script is missing.
+Anyone nearby can trigger it by voice.
+
+## General computer control
+
 Rocky's computer control was built and tested on a Mac. On Windows (and
 Linux) only part of it works today:
 

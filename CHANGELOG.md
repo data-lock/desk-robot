@@ -3,6 +3,30 @@
 Each version of the robot is a git tag and a GitHub Release. `main` is the
 latest work. A video matches the tagged version it was made with.
 
+## Unreleased
+
+### Added
+
+- Home Assistant dashboard selectors for office lights and printer time
+  remaining, with separate switches for greeting routines and Windows monitors.
+- Room temperature and humidity lookup through MCP live context, with
+  Assist fallback. General light requests use Assist.
+- Local daily statistics and optional MQTT discovery for live readings,
+  daily totals and lifetime totals.
+- Voice previews, style presets and adjustable effects shared by all
+  personalities. Windows users can select a local voice and output device.
+
+### Changed
+
+- Replaced Fish Audio with system speech and optional OpenAI Realtime
+  speech. Rocky checks the transcript and falls back to local speech on failure.
+- Moved device selections from environment variables into local dashboard
+  settings. Room names and temperatures no longer need per-room overrides.
+- Pinned the PlatformIO Espressif 32 platform to 6.12.0.
+
+See [upgrade instructions](README.md#upgrading-an-existing-installation)
+before restarting an older installation.
+
 ## v2.2 - 2026-11-24
 
 Software:

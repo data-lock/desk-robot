@@ -1,4 +1,7 @@
-# Rocky's OpenAI voice — implementation handoff for Astra Light
+# OpenAI voice design notes
+
+This is the original implementation plan. For current setup, supported controls
+and fallback behavior, see [Change the voice](README.md#change-the-voice).
 
 ## Desired first experience
 
