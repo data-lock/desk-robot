@@ -43,3 +43,23 @@ def test_discovery_and_disable_text():
                 assert json.loads(configs[key])["state_topic"] == mqtt.LIVE_TOPIC
         assert json.loads(configs["awake"])["state_topic"] == mqtt.ROOT + "/state"
         assert json.loads(client.publish.call_args.args[1]) == {"awake": "ON"}
+
+
+def test_face_pack_retained_on_change_and_rediscovery(monkeypatch):
+    client = Mock()
+    client.publish.return_value.rc = 0
+    monkeypatch.setattr(mqtt, "face_pending", False)
+    monkeypatch.setattr(mqtt, "face_payload", None)
+    snapshot = dict(live={}, today={}, lifetime={})
+    for name, discover, expected in [("Default", True, 1), ("Default", False, 0),
+                                     ("Bean", False, 1), ("Bean", True, 1)]:
+        client.reset_mock()
+        if discover:
+            mqtt.discover.set()
+        mqtt.set_face_pack({"name": name})
+        mqtt.publish(client, snapshot)
+        calls = [c for c in client.publish.call_args_list if c.args[0] == mqtt.FACE_TOPIC]
+        assert len(calls) == expected
+        if calls:
+            assert calls[0].kwargs == {"retain": True, "qos": 1}
+            assert json.loads(calls[0].args[1]) == {"pack": {"name": name}}

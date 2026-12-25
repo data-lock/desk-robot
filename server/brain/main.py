@@ -48,7 +48,7 @@ import websockets
 from . import computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
 from . import focus as focus_mode
 from . import watch as watch_mode
-from . import stats as telemetry
+from . import ha_camera, mqtt_stats, stats as telemetry
 from . import home_assistant
 from . import memory, office
 from . import voice_style
@@ -818,6 +818,7 @@ def apply_settings(s: dict) -> None:
     choice is taken here; reload_settings() switches the mic itself."""
     global current_settings, speaker_volume, speaker_out
     current_settings = s
+    mqtt_stats.set_face_pack(faces.load_or_default(s["face"]["pack"])[1])
     r = s["rocky"]
     config.AWAKE_SECONDS = r["awake_seconds"]
     speaker_volume = r["volume"]
@@ -904,6 +905,7 @@ async def mic_watch() -> None:
 async def send_face_pack() -> None:
     """The face pack picked in the dashboard (Rocky's own if it's missing); the robot keeps it in flash."""
     _, pack = faces.load_or_default(current_settings["face"]["pack"])
+    mqtt_stats.set_face_pack(pack)
     await send_to_robot(faces.robot_message(pack))
 
 
@@ -2007,6 +2009,7 @@ async def main() -> None:
     eyes.state_provider = console_state
     eyes.command_handler = console_command
     eyes.serve(config.LIVE_VIEW_PORT, config.LIVE_VIEW_BIND)
+    ha_camera.start(eyes)
     print(f"live view + controls: http://localhost:{config.LIVE_VIEW_PORT}/  (this computer only; the launcher's "
           f"dashboard on :8766 adds settings and a Start button)")
     if not os.environ.get("ROBOT_TOKEN"):

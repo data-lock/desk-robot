@@ -65,6 +65,17 @@ def birth(client, userdata, message):
 LIVE = ("hearing", "level_recent", "voice_recent", "speech", "focus")
 TEXT = ("last_heard", "last_said")
 LIVE_TOPIC = ROOT + "/live"
+FACE_TOPIC = ROOT + "/face_pack"
+face_payload = None
+face_pending = False
+
+
+def set_face_pack(pack):
+    global face_payload, face_pending
+    payload = json.dumps({"pack": pack}, ensure_ascii=False)
+    if payload != face_payload:
+        face_payload = payload
+        face_pending = True
 
 
 def share_text():
@@ -82,6 +93,7 @@ def publish_live(client, state, eyes, include_text):
 
 
 def publish(client, snapshot, include_text=False):
+    global face_pending
     if not client.is_connected():
         return
     values = {}
@@ -93,6 +105,17 @@ def publish(client, snapshot, include_text=False):
             values[name] = value
     if discover.is_set():
         discover.clear()
+        face_pending = True
+        config = {
+            "name": "Face pack",
+            "unique_id": "desk_robot_rocky_face_pack",
+            "device": {"identifiers": ["desk_robot_rocky"], "name": "Rocky"},
+            "state_topic": FACE_TOPIC,
+            "value_template": "{{ value_json.pack.name }}",
+            "json_attributes_topic": FACE_TOPIC,
+        }
+        client.publish("homeassistant/sensor/desk_robot_rocky/face_pack/config",
+                       json.dumps(config), qos=1, retain=True)
         for name in (*values, *LIVE, *TEXT):
             binary = name in BINARY or name in ("hearing", "voice_recent", "focus", "speech")
             component = "binary_sensor" if binary else "sensor"
@@ -129,6 +152,9 @@ def publish(client, snapshot, include_text=False):
             payload = "" if name in TEXT and not include_text else json.dumps(config)
             client.publish(topic, payload, qos=1, retain=True)
         client.publish(ROOT + "/availability", "online", qos=1, retain=True)
+    if face_pending and face_payload:
+        result = client.publish(FACE_TOPIC, face_payload, qos=1, retain=True)
+        face_pending = result.rc != mqtt.MQTT_ERR_SUCCESS
     client.publish(ROOT + "/state", json.dumps(values))
 
 

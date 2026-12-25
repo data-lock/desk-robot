@@ -419,6 +419,38 @@ characters and carry full text in the attribute matching the field name.
 Broker subscribers can read this text. Consider excluding the two text sensors,
 Speech and Level recent from Home Assistant Recorder for privacy and storage.
 
+### Home Assistant face and camera
+
+The active pack is retained on `desk_robot/rocky/face_pack`. Its `pack`
+attribute on `sensor.rocky_face_pack` drives the animated face. The browser
+renders blinks and glances independently using the dashboard renderer.
+
+1. In `server/.env`, set `HA_CAMERA_BIND` to the brain computer's private
+   IPv4 address, `HA_CAMERA_PEER` to Home Assistant's IPv4 address and
+   `HA_CAMERA_PASSWORD` to a new random password. Restart Rocky. Leave the
+   bind address empty to disable the camera. Reserve both addresses in DHCP.
+2. In Home Assistant add **MJPEG IP Camera** with stream URL
+   `http://BRAIN_IP:8768/stream`, still URL `http://BRAIN_IP:8768/frame`,
+   username `rocky` and that password. Name the entity `camera.rocky`.
+   Only the configured peer can fetch raw JPEGs. Use a trusted LAN only.
+   HTTP Basic authentication and video travel unencrypted. Never forward
+   this port to the internet. Keep the administration ports local.
+3. Run `python home-assistant/build.py` from the repository root and copy
+   both JavaScript files in `home-assistant/` into Home Assistant's
+   `/config/www/`. Add `/local/rocky-card.js` as a JavaScript module under
+   dashboard resources. Refresh the browser and add this manual card.
+
+```yaml
+type: custom:rocky-card
+camera: camera.rocky
+view: face
+```
+
+Choose **Camera** to start viewing and **Face** to stop. Use `view: camera`
+to start on the feed. The card uses Home Assistant's camera proxy so browser
+clients don't need the camera password. It expects the default Rocky MQTT
+entity IDs and shows conversation text when sharing is enabled.
+
 ## Connect the robot to the brain
 
 1. Find your computer's address on your WiFi:
