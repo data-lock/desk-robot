@@ -42,6 +42,7 @@ SCHEMA: dict[str, dict[str, tuple]] = {
     },
     "home_assistant": {
         "office_lights": ("", "str", 255),
+        "weather": ("", "str", 255),
         "print_remaining": ("", "str", 255),
         "greetings": (False, "bool", None),
         "displays": (False, "bool", None),
@@ -148,7 +149,7 @@ def clean_value(section: str, key: str, value):
         if len(value) > extra:
             raise ValueError(f"{key} must be at most {extra} characters")
         if section == "home_assistant" and value:
-            domain = "light" if key == "office_lights" else "sensor"
+            domain = {"office_lights": "light", "weather": "weather"}.get(key, "sensor")
             if not re.fullmatch(domain + r"\.[a-z0-9_]+", value):
                 raise ValueError(f"Choose a valid {domain} entity")
         if section == "clock" and key == "timezone" and value and posix_tz(value) is None:

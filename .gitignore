@@ -52,3 +52,6 @@ docs/cad/
 
 # Custom PCBs (KiCad, Gerbers): sold with the print files, not in the repo
 pcb/
+
+server/rocky-memory.sqlite3*
+server/models/all-MiniLM-L6-v2/
