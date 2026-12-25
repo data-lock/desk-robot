@@ -398,6 +398,27 @@ brain. With MQTT discovery enabled in Home Assistant, look for **Rocky**.
 The brain publishes live readings and daily and lifetime totals to
 `desk_robot/rocky/state`, with availability at `desk_robot/rocky/availability`.
 
+For a dashboard or a second display, subscribe to `desk_robot/rocky/live`.
+The brain sends non-retained JSON about five times per second. Home Assistant
+discovers these entities under Rocky. The physical robot keeps its existing connection.
+
+| Field | Display use |
+|---|---|
+| `hearing` | Speech detected now |
+| `level_recent` | Plot successive peak mic levels from the last 250 ms |
+| `voice_recent` | Highlight samples with voice in that window |
+| `focus.active` | Focus mode is suppressing ordinary replies |
+| `speech` | Null when idle, otherwise playback position `pos` and buffered endpoint `given` in seconds, plus `level` from 0 to 1 |
+| `last_heard`, `last_said` | Latest transcript and reply when text sharing is enabled |
+
+Set `MQTT_SHARE_TEXT=true` in `server/.env` and restart the brain to include
+both text sensors and `speech.lines` entries of `[text, start_s, end_s]`.
+An unfinished line has a null end time. The Speech binary sensor carries
+the playback object in its `speech` attribute. Text sensors show up to 255
+characters and carry full text in the attribute matching the field name.
+Broker subscribers can read this text. Consider excluding the two text sensors,
+Speech and Level recent from Home Assistant Recorder for privacy and storage.
+
 ## Connect the robot to the brain
 
 1. Find your computer's address on your WiFi:

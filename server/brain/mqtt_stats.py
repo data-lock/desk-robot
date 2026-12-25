@@ -1,4 +1,4 @@
-"""Publish only aggregate statistics and selected live readings."""
+"""Publish statistics and live interaction data with optional conversation text."""
 import json
 import os
 import threading
@@ -62,7 +62,26 @@ def birth(client, userdata, message):
         discover.set()
 
 
-def publish(client, snapshot):
+LIVE = ("hearing", "level_recent", "voice_recent", "speech", "focus")
+TEXT = ("last_heard", "last_said")
+LIVE_TOPIC = ROOT + "/live"
+
+
+def share_text():
+    return os.getenv("MQTT_SHARE_TEXT", "").lower() in ("1", "true", "yes")
+
+
+def publish_live(client, state, eyes, include_text):
+    data = {key: state[key] for key in LIVE}
+    data["focus"] = {"active": state["focus"]["active"]}
+    if include_text:
+        data.update(last_heard=eyes.last_heard, last_said=eyes.last_said)
+    elif data["speech"] is not None:
+        data["speech"] = {k: data["speech"][k] for k in ("pos", "given", "level")}
+    client.publish(LIVE_TOPIC, json.dumps(data, ensure_ascii=False))
+
+
+def publish(client, snapshot, include_text=False):
     if not client.is_connected():
         return
     values = {}
@@ -74,8 +93,9 @@ def publish(client, snapshot):
             values[name] = value
     if discover.is_set():
         discover.clear()
-        for name in values:
-            component = "binary_sensor" if name in BINARY else "sensor"
+        for name in (*values, *LIVE, *TEXT):
+            binary = name in BINARY or name in ("hearing", "voice_recent", "focus", "speech")
+            component = "binary_sensor" if binary else "sensor"
             config = {
                 "name": name.replace("_", " ").capitalize(),
                 "unique_id": "desk_robot_rocky_" + name,
@@ -85,13 +105,29 @@ def publish(client, snapshot):
                 "value_template": "{{ value_json." + name + " }}",
                 "expire_after": 90,
             }
+            if name in LIVE or name in TEXT:
+                config["state_topic"] = LIVE_TOPIC
+                if binary:
+                    condition = "value_json." + name
+                    if name == "focus":
+                        condition += ".active"
+                    elif name == "speech":
+                        condition += " is not none"
+                    config["value_template"] = "{{ 'ON' if " + condition + " else 'OFF' }}"
+                if name in TEXT:
+                    config["value_template"] = "{{ value_json." + name + "[:255] or '-' }}"
+                if name in TEXT or name == "speech":
+                    config.update(json_attributes_topic=LIVE_TOPIC,
+                                  json_attributes_template="{{ {'" + name + "': value_json." + name + "} | tojson }}")
             for suffix, unit in (("_s", "s"), ("temperature_c", "°C"), ("_dbm", "dBm"),
                                  ("_usd", "USD"), ("fps", "fps")):
                 if name.endswith(suffix):
                     config.update(unit_of_measurement=unit, state_class="measurement")
                     break
             topic = f"homeassistant/{component}/desk_robot_rocky/{name}/config"
-            client.publish(topic, json.dumps(config), qos=1, retain=True)
+            # Clear retained text discovery when sharing is switched off.
+            payload = "" if name in TEXT and not include_text else json.dumps(config)
+            client.publish(topic, payload, qos=1, retain=True)
         client.publish(ROOT + "/availability", "online", qos=1, retain=True)
     client.publish(ROOT + "/state", json.dumps(values))
 

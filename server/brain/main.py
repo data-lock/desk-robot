@@ -1466,6 +1466,17 @@ async def set_volume(level: float) -> None:
 
 # ── The live-view console (the brain's own page on :8767; the launcher's on :8766) 
 
+def interaction_state() -> dict:
+    """Shared by the local dashboard and the MQTT animation feed."""
+    return {
+        "hearing": ears.hearing if ears is not None else False,
+        # the dashboard strip's bar: the whole last quarter second, not just its newest 32 ms
+        **dict(zip(("level_recent", "speech_recent", "voice_recent"), ears.recent() if ears is not None else (0.0, 0.0, False))),
+        "speech": speech_now.snapshot() if speech_now is not None else None,   # his words as he says them
+        "focus": focus.status(),
+    }
+
+
 def console_state() -> dict:
     """Extra fields for /status: everything the page shows beyond the camera."""
     now = time.time()
@@ -1486,9 +1497,7 @@ def console_state() -> dict:
         "mic_missing": ears.device_missing if ears is not None else None,
         "level": ears.level if ears is not None else 0.0,
         "speech_prob": ears.speech_prob if ears is not None else 0.0,
-        "hearing": ears.hearing if ears is not None else False,
-        # the dashboard strip's bar: the whole last quarter second, not just its newest 32 ms
-        **dict(zip(("level_recent", "speech_recent", "voice_recent"), ears.recent() if ears is not None else (0.0, 0.0, False))),
+        **interaction_state(),
         "speaking": ears.muted.is_set() if ears is not None else False,
         "thinking": thinking,
         "awake": now < awake_until,
@@ -1504,9 +1513,7 @@ def console_state() -> dict:
         "camera_rotate": config.CAMERA_ROTATE,
         "limits": {"pan": config.TRACK_PAN_LIMIT, "tilt": [config.TRACK_TILT_MIN, config.TRACK_TILT_MAX]},
         "tuning": {k: getattr(config, k) for k in TUNABLE},
-        "speech": speech_now.snapshot() if speech_now is not None else None,   # his words as he says them
         "computer": computer.controller.status(),
-        "focus": focus.status(),
     }
 
 
@@ -2048,7 +2055,7 @@ async def main() -> None:
     async with websockets.serve(handle_robot, "0.0.0.0", config.PORT, max_size=1024 * 1024,  # snapshots ~40-300 KB
                                 origins=["file://", None]):
         voice_task = asyncio.create_task(voice_loop())
-        stats_task = asyncio.create_task(telemetry.run(eyes, console_state))
+        stats_task = asyncio.create_task(telemetry.run(eyes, console_state, interaction_state))
         doze_task = asyncio.create_task(doze_loop())
         head_task = asyncio.create_task(head_loop())
         mic_task = asyncio.create_task(mic_watch())
