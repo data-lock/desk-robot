@@ -14,3 +14,6 @@ numpy==2.5.2
 opencv-contrib-python==5.0.0.93  # face tracking (YuNet model in models/); the edition mediapipe needs, so only one
                                  # OpenCV gets installed (two editions side by side break each other)
 mediapipe==1.1.0        # what Rocky notices: faces, and hands for a wave (brain/perception.py)
+
+tokenizers==0.23.3
+sqlite-vec==0.1.9

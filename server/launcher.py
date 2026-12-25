@@ -222,12 +222,14 @@ def home_devices():
         response = client.getresponse()
         if response.status != 200:
             raise ValueError
-        devices = {"office_lights": [], "print_remaining": []}
+        devices = {"office_lights": [], "print_remaining": [], "weather": []}
         for item in json.load(response):
             entity = item["entity_id"]
             attrs = item.get("attributes") or {}
             if entity.startswith("light."):
                 key = "office_lights"
+            elif entity.startswith("weather."):
+                key = "weather"
             elif entity.startswith("sensor.") and attrs.get("unit_of_measurement") in ("h", "min", "s"):
                 key = "print_remaining"
             else:

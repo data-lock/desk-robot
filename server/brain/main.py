@@ -50,7 +50,7 @@ from . import focus as focus_mode
 from . import watch as watch_mode
 from . import stats as telemetry
 from . import home_assistant
-from . import office
+from . import memory, office
 from . import voice_style
 from .body import Body
 from .dance import Dancer, length as dance_length
@@ -1029,6 +1029,7 @@ class SpokenReply:
     def __init__(self, loop: asyncio.AbstractEventLoop, timeline: Timeline) -> None:
         self.loop = loop
         self.tl = timeline
+        self.allow_home = False
         self.voice = config.SPEECH_VOICE
         self.style = settings.voice_style()
         mouth.preview_cancel.set()
@@ -1065,7 +1066,7 @@ class SpokenReply:
 
     def _think(self, question: str, jpeg: bytes | None, camera_wanted: bool, notes: str, passive: bool) -> None:
         gen = brain.reply(question, jpeg, on_emotion=self._on_emotion, cancelled=self.cancel,
-                          camera_wanted=camera_wanted, notes=notes, passive=passive)
+                          camera_wanted=camera_wanted, notes=notes, passive=passive, allow_home=self.allow_home)
         try:
             for sentence in gen:
                 if self.cancel.is_set():
@@ -1334,17 +1335,16 @@ async def answer_user(question: str, ended_at: float | None = None, heard_at: fl
     global awake_until
     source = "voice" if ended_at is not None else "console"
     pending = home_followups.pop(source, 0) > time.monotonic()
-    sensor = current_settings["home_assistant"]["print_remaining"]
-    command = home_assistant.command(question, sensor)
+    command = home_assistant.command(question, pending=pending)
     if pending and command is None:
         if normalize(question) in ("cancel", "never mind", "nevermind", "stop", "forget it"):
             await say("Okay.")
             return True
-        command = question
+        question = "Ask Home Assistant: " + question
     if command is None:
-        return await converse(question, ended_at, heard_at)
+        return await converse(question, ended_at, heard_at, allow_home=True)
     computer.controller.new_turn(question)
-    answer = await asyncio.to_thread(home_assistant.process, command, sensor)
+    answer = await asyncio.to_thread(home_assistant.process, command)
     print(f"Home Assistant: {answer}")
     await say(answer)
     if not command and os.getenv("HA_TOKEN"):
@@ -1354,7 +1354,7 @@ async def answer_user(question: str, ended_at: float | None = None, heard_at: fl
 
 
 async def converse(question: str, ended_at: float | None = None, heard_at: float | None = None,
-                   interruptible: bool = True) -> bool:
+                   interruptible: bool = True, allow_home: bool = False) -> bool:
     """Ask the brain, show the face, and speak the answer as it forms.
     Returns False if the human started talking again before Rocky spoke
     (the reply was dropped and the question is still open). Not
@@ -1389,6 +1389,7 @@ async def converse(question: str, ended_at: float | None = None, heard_at: float
     if notes:
         print("  " + notes)
     reply = SpokenReply(loop, tl)
+    reply.allow_home = allow_home
     reply.think_and_speak(question, jpeg, camera_wanted, notes, passive)
     if body is not None:
         body.ponder()   # after the picture: a glance up while he thinks
@@ -1512,6 +1513,10 @@ def console_state() -> dict:
 def console_command(action: str, payload: dict) -> dict:
     """A control from the page. Runs on the HTTP thread; hops onto the event
     loop. Raises ValueError for anything the page shouldn't have asked."""
+    if action in ("memory", "speech-phrases"):
+        edit = memory.edit if action == "memory" else memory.phrases
+        return {"rows": edit(payload.get("operation", "list"), payload.get("topic", ""),
+                             payload.get("value", ""))}
     fut = asyncio.run_coroutine_threadsafe(_console_command(action, payload), main_loop)
     return fut.result(timeout=10)
 
@@ -1953,14 +1958,21 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
         await say(lines["wake"])
         awake_until = time.time() + config.AWAKE_SECONDS
         return
-    finished = await answer_user(question, ended_at, heard_at)
+    async def answer_speech():
+        corrected = await asyncio.to_thread(memory.correct_speech, question)
+        if corrected != question:
+            eyes.last_heard = corrected
+            print(f"  [Speech correction] {corrected}")
+        return await answer_user(corrected, ended_at, heard_at)
+
+    finished = await answer_speech()
     while not finished:
         # He was cut off while thinking: wait for the rest of the sentence
         # and answer the whole thing once.
         item = await _next_heard()
         if item is None:
             print("  (didn't catch the rest — answering what I heard)")
-            finished = await answer_user(question)
+            finished = await answer_user(await asyncio.to_thread(memory.correct_speech, question))
             continue
         text, started_at, ended_at, heard_at = item
         _, more = strip_wake_word(text)
@@ -1969,7 +1981,7 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
         eyes.last_heard = question
         telemetry.stats.add(words_heard=telemetry.words(more))
         awake_until = time.time() + config.AWAKE_SECONDS
-        finished = await answer_user(question, ended_at, heard_at)
+        finished = await answer_speech()
 
 
 async def console_loop() -> None:

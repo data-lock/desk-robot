@@ -355,11 +355,32 @@ without settings or server buttons.
    "Rocky, how much time is left on my print?" This works even with
    greeting routines off.
 
-For room readings, expose sensors to Assist and give them distinct names.
-Try "Rocky, what is the temperature in the office?" Rocky looks for a
-unique match in Home Assistant's MCP live context. If that fails, he
-passes the request to Assist. General light commands also go to Assist.
+Expose devices to Assist and enable the Home Assistant MCP server at
+`/api/mcp/assist`. Rocky can query `homeassistant__GetLiveContext` during
+direct conversations. Try "Which room is warmest?" followed by "And which
+is coolest?" Rocky sends matching device data to the configured language
+model and discards the raw snapshot after the turn. A whole-home question
+can include all exposed devices. This tool reads current states only.
+
+Optional `HA_WIFI_CLIENTS` and `HA_PRINT_STATUS` in `server/.env` take
+sensor entity IDs. These and the selected print duration supplement MCP
+via read-only state requests. For light commands Rocky checks the exposed light or group name before
+calling MCP to switch it on or off or set brightness or color. Other
+explicit device commands still use Assist.
 Greeting routines call the selected light directly through the REST API.
+
+Select a weather entity under **Settings > Home Assistant** for current
+conditions and hourly or daily forecasts. Availability depends on the provider.
+
+Open **Memory** in the running dashboard to search, pin, edit or delete notes.
+Pins stay in the current browser. Speech corrections apply to matching phrases
+in spoken requests before Rocky responds, including commands. Choose specific
+phrases. Notes and corrections live in `server/rocky-memory.sqlite3`. Relevant
+notes can be sent to your configured chat model. Avoid storing secrets.
+
+For optional local semantic search, run `python install_memory_model.py` from
+`server` using the server environment and restart the brain. This downloads
+the pinned MiniLM model. Set `ROCKY_MEMORY_MODEL=off` for keyword search only.
 
 If the list is empty, check the URL, token, permissions and sensor units,
 then refresh. A saved ID can remain visible when discovery fails.
