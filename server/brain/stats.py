@@ -133,16 +133,26 @@ def usage(response, model):
     pending_usage.put(values)
 
 
-async def run(eyes, state):
+async def run(eyes, state, interaction_state):
     stats.load(DB)
     client = mqtt_stats.start()
-    next_save = 0
+    next_save = next_sample = 0
+    share_text = mqtt_stats.share_text()
     try:
         while True:
-            stats.drain_usage()
-            stats.sample(eyes, state())
-            if client:
-                mqtt_stats.publish(client, snapshot)
+            now = time.monotonic()
+            connected = client and client.is_connected()
+            if now >= next_sample:
+                current = state()
+                stats.drain_usage()
+                stats.sample(eyes, current)
+                next_sample = now + 1
+                if connected:
+                    mqtt_stats.publish(client, snapshot, share_text)
+            elif connected:
+                current = interaction_state()
+            if connected:
+                mqtt_stats.publish_live(client, current, eyes, share_text)
             if time.monotonic() >= next_save:
                 try:
                     await asyncio.to_thread(save, DB, stats.checkpoint())
@@ -152,7 +162,7 @@ async def run(eyes, state):
                 except sqlite3.Error as error:
                     print(f"Statistics save failed: {error}")
                 next_save = time.monotonic() + 15
-            await asyncio.sleep(1)
+            await asyncio.sleep(min(0.2 if connected else 1, max(0, next_sample - time.monotonic())))
     finally:
         stats.drain_usage()
         save(DB, stats.checkpoint())
