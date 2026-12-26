@@ -30,7 +30,7 @@ See [Make it your own](#make-it-your-own).
 
 **What it can do**
 
-- Wake on its name, listen, and answer with the [system voice or an OpenAI voice](#change-the-voice).
+- Wake on its name, listen, and answer with [Kokoro, the system voice or an OpenAI voice](#change-the-voice).
 - [Connect Home Assistant](#optional-home-assistant-setup) to control lights,
   ask about room sensors and check how much time a print has left.
 - Show twelve expressions on its face, in a look you pick or design, blink,
@@ -491,8 +491,8 @@ away from the computer.
 | "what do you see?" | He describes the current camera frame, and only what is actually in it. |
 | "track me" / "stop tracking" | His head follows your face, or stops. |
 | "Hi Rocky" / "Good morning Rocky" | Rocky wakes up and chats in character. Enabled [office routines](#optional-home-assistant-setup) turn on the selected lights and wake configured monitors. |
-| "Bye Rocky" / "Good night Rocky" | Rocky generates a farewell and goes to sleep. Enabled office routines turn off the selected lights and monitors. |
-| "Rocky, sleep" / "goodnight" | He says goodnight and stops listening until you say his name. His screen shows the sleep face for a few seconds, then the clock. |
+| "Goodnight" / "Goodbye" / "Bye Rocky" | Rocky generates a farewell and goes to sleep. Enabled office routines turn off the selected lights and monitors. |
+| "Rocky, sleep" | He says goodnight and stops listening until you say his name. His screen shows the sleep face for a few seconds, then the clock. |
 | "Rocky, help me focus for 25 minutes" | A [focus session](#focus-mode): he answers nothing until it ends, and only speaks up when you pick up your phone. "Hey Rocky, stop focus" ends it early. |
 | "Rocky, tell me when the cat comes back" | He [watches](#tell-me-when) where his head points and tells you when it happens, reminding you if you don't answer. "Rocky, stop watching" stops it. Needs the OpenAI key. |
 
@@ -772,10 +772,28 @@ set `OPENAI_API_KEY` in `server/.env` and restart the brain.
 3. Click **Save voice** to apply the choice to every personality on the next
    reply. Rocky keeps the voice and style in `server/speech-voice.json`.
 
-For AI-generated speech, Rocky sends each sentence to OpenAI Realtime and
-checks the returned transcript before playback. If synthesis fails or the
-words differ, Rocky uses the system voice for that sentence. Check the Voice
-panel for the reason. On Windows, `ROCKY_WINDOWS_VOICE` and
+On Windows, **Kokoro (CPU)** runs in WSL 2 Debian as the Linux user `arosy`.
+The first request starts a worker that stays loaded until the brain exits.
+It uses two ONNX inference threads at reduced priority and communicates over
+pipes. If synthesis fails, replies use the system voice and previews report
+the error. Chat still uses the configured language model.
+
+To rebuild the voice environment, install `python3-venv curl libgomp1 espeak-ng`
+with apt in Debian, then run these commands as `arosy`:
+
+```sh
+cd ~
+python3 -m venv kokoro
+kokoro/bin/pip install kokoro-onnx==0.6.1
+for file in kokoro-v1.0.onnx voices-v1.0.bin; do
+  curl -fLO "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/$file"
+done
+```
+
+For OpenAI voices, Rocky asks OpenAI Realtime to read each sentence exactly, but plays the
+selected voice even if the spoken words differ from the displayed text.
+If synthesis fails, Rocky retries once and then skips the sentence.
+Check the Voice panel for the reason. On Windows, `ROCKY_WINDOWS_VOICE` and
 `ROCKY_OUTPUT_DEVICE` optionally select the local voice and playback device.
 
 The robot's speaker is tiny, so a deep voice turns into rattle. Four knobs
@@ -881,7 +899,7 @@ what Rocky is told he can do. A different screen driver goes near the top of
   through" in the dashboard's settings.
 - **"Brain has no key."** `LLM_API_KEY` is empty, or belongs to a different
   provider than `LLM_BASE_URL`.
-- **System voice instead of OpenAI:** check Settings > Voice for fallback errors.
+- **Missing speech:** check Settings > Voice for synthesis errors.
 - **"cannot speak: no built-in voice on this system."** Linux without
   `espeak-ng`. Install it to enable local speech.
 - **The voice rattles or sounds muffled.** Use the voice sliders under

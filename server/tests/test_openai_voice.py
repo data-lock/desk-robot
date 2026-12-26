@@ -8,6 +8,21 @@ from brain import mouth, openai_voice, settings
 
 
 class VoiceTests(unittest.TestCase):
+    @patch.object(mouth, "voice_error", "")
+    @patch.object(openai_voice, "synthesize")
+    @patch.object(mouth, "_synthesize_builtin", return_value=bytes(32000))
+    @patch.object(mouth.kokoro_voice, "synthesize", return_value=bytes(32000))
+    def test_kokoro_local_only(self, kokoro, local, remote):
+        self.assertTrue(list(mouth.stream("Hello", voice="am_fenrir")))
+        local.assert_not_called()
+        kokoro.side_effect = OSError("offline")
+        with self.assertRaises(ValueError):
+            list(mouth.stream("Hello", voice="am_fenrir", preview=True))
+        local.assert_not_called()
+        self.assertTrue(list(mouth.stream("Hello", voice="am_fenrir")))
+        local.assert_called_once()
+        remote.assert_not_called()
+
     def test_roundtrip(self):
         import tempfile
         from pathlib import Path
@@ -21,7 +36,7 @@ class VoiceTests(unittest.TestCase):
 
     @patch.dict("os.environ", OPENAI_API_KEY="test")
     @patch.object(openai_voice, "connect")
-    def test_odd_chunks_and_verbatim(self, connect):
+    def test_odd_chunks_and_rewording(self, connect):
         socket = connect.return_value.__enter__.return_value
         chunks = [b"\0" * 1001, b"\0" * 46999]
         events = [{"type": "response.output_audio.delta", "delta": base64.b64encode(c).decode()} for c in chunks]
@@ -29,25 +44,28 @@ class VoiceTests(unittest.TestCase):
                        {"type": "response.done", "response": {"status": "completed"}}])
         socket.recv.side_effect = [json.dumps(e) for e in events * 2]
         self.assertEqual(len(openai_voice.synthesize("22 minutes", "cedar")), 32000)
-        with self.assertRaises(ValueError):
-            openai_voice.synthesize("23 minutes", "cedar")
+        self.assertEqual(len(openai_voice.synthesize("Twenty two minutes please", "cedar")), 32000)
 
-    @patch.object(mouth, "retry_at", 0)
     @patch.object(mouth, "voice_error", "")
     @patch.object(mouth, "_synthesize_builtin", return_value=b"\0" * 32000)
     @patch.object(openai_voice, "synthesize", side_effect=TimeoutError)
-    def test_preview_cancel_and_fallback(self, remote, local):
+    def test_preview_cancel_and_retry(self, remote, local):
         with self.assertRaises(ValueError):
             list(mouth.stream("Preview", voice="cedar", preview=True))
         cancel = threading.Event()
         cancel.set()
         self.assertFalse(list(mouth.stream("Stop", voice="cedar", cancel=cancel)))
         local.assert_not_called()
-        self.assertTrue(list(mouth.stream("Speak", voice="cedar")))
+        self.assertFalse(list(mouth.stream("Speak", voice="cedar")))
+        local.assert_not_called()
+        self.assertEqual(remote.call_count, 3)
+        remote.side_effect = [TimeoutError, bytes(32000)]
+        self.assertTrue(list(mouth.stream("Retry", voice="cedar", socket=object())))
+        self.assertIsNone(remote.call_args.kwargs["socket"])
+        local.assert_not_called()
+        self.assertTrue(list(mouth.stream("Local", voice="windows")))
         local.assert_called_once()
-        self.assertEqual(remote.call_count, 2)
 
-    @patch.object(mouth, "retry_at", 0)
     @patch.object(openai_voice, "connection")
     @patch.object(mouth, "stream", return_value=())
     def test_connection_ready_before_first_sentence_and_shared(self, stream, connection):

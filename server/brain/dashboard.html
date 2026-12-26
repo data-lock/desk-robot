@@ -900,7 +900,7 @@
         <fieldset class="card" id="haCard">
           <legend class="label"><span>Home Assistant</span><span class="saved" data-saved="home_assistant"></span></legend>
           <div class="set"><label class="check"><input type="checkbox" name="home_assistant.greetings"> Run office routines on greetings</label>
-            <p class="hint">Hi and good morning turn selected devices on. Bye and good night turn them off.</p></div>
+            <p class="hint">Hi and good morning turn selected devices on. Goodnight and goodbye turn them off, even without saying Rocky's name.</p></div>
           <div class="set"><label class="k" for="haLights">Office light or group</label>
             <select id="haLights" name="home_assistant.office_lights" style="width:100%"></select></div>
           <div class="set"><label class="check"><input type="checkbox" name="home_assistant.displays"> Include Windows monitors</label>
@@ -2160,6 +2160,7 @@ const FaceKit = (() => {
   $("micscan").onclick = () => loadMics().then(() => toast(mics.length ? `Found ${mics.length} mic${mics.length > 1 ? "s" : ""} on this computer` : "No mics found on this computer"));
 
   function voiceLabel(id) {
+    if (/^[ab][mf]_/.test(id)) return "Kokoro (CPU) / " + id[3].toUpperCase() + id.slice(4);
     return id === "windows" ? "System voice (David on this PC)" : "OpenAI / " + id[0].toUpperCase() + id.slice(1);
   }
   let styleDraft, presets;
@@ -2218,7 +2219,8 @@ const FaceKit = (() => {
   $("voiceChoice").onchange = () => { if (status?.preview_running) previewVoice("stop"); };
   function fillVoices(choices, selected) {
     const picker = $("voiceChoice");
-    if (!choices || picker.options.length) return;
+    if (!choices || choices.length <= picker.options.length) return;
+    picker.replaceChildren();
     for (const id of choices) picker.add(new Option(voiceLabel(id), id));
     picker.value = selected;
   }

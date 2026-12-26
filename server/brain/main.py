@@ -826,7 +826,6 @@ def apply_settings(s: dict) -> None:
     if config.SPEECH_VOICE != r["speech_voice"]:
         config.SPEECH_VOICE = r["speech_voice"]
         mouth.voice_error = ""
-        mouth.retry_at = 0
     config.MIC_SOURCE = {"computer": "mac"}.get(r["mic"], r["mic"])
     config.MIC_DEVICE = r["mic_device"] or os.environ.get("MIC_DEVICE") or None
     config.CAMERA_ROTATE = r["camera_rotate"]
@@ -1091,11 +1090,11 @@ class SpokenReply:
         with ExitStack() as stack:
             # One connection per reply. Each sentence still uses conversation=none.
             socket = None
-            if self.voice != "windows" and time.monotonic() >= mouth.retry_at and not self.cancel.is_set():
+            if self.voice in settings.OPENAI_VOICES and not self.cancel.is_set():
                 try:
                     socket = stack.enter_context(mouth.openai_voice.connection())
                 except Exception as exc:
-                    socket = exc  # Let stream handle fallback without another connection timeout.
+                    socket = exc  # Let stream retry on a new connection.
             self._voice_sentences(socket)
 
     def _voice_sentences(self, socket) -> None:
