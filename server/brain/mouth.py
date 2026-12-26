@@ -1,6 +1,6 @@
 """Mouth: turn the robot's words into sound.
 
-OpenAI Realtime or the local system voice.
+OpenAI Realtime, local Kokoro or the system voice.
 
 `stream(text)` yields 16 kHz mono s16le PCM chunks — the exact format the
 robot's speaker expects (docs/protocol.md) — as they're produced. `play()`
@@ -28,10 +28,10 @@ from . import config
 
 SAMPLE_RATE = 16_000
 from . import openai_voice
+from . import kokoro_voice, settings
 from . import voice_style
 
 voice_error = ""
-retry_at = 0.0
 preview_cancel = threading.Event()
 preview_status = ""
 preview_running = False
@@ -424,39 +424,51 @@ def _synthesize_builtin(text: str) -> bytes:
 
 def stream(text: str, leveler: Leveler | None = None, *, voice=None, cancel=None,
            preview=False, style=None, socket=None) -> Iterator[bytes]:
-    """Validate a whole sentence before emitting PCM so fallback cannot repeat audio."""
-    global voice_error, retry_at
+    """Retry failed speech once without changing voices."""
+    global voice_error
     plain = clean_for_tts(without_cues(text))
     if not plain or (cancel and cancel.is_set()):
         return
     voice = voice or config.SPEECH_VOICE
     style = style or voice_style.PRESETS["Natural"]
-    pcm = None
-    if voice != "windows" and (preview or time.monotonic() >= retry_at):
+    if voice in settings.KOKORO_VOICES:
         try:
-            if isinstance(socket, Exception):
-                raise socket
-            pcm = openai_voice.synthesize(plain, voice, cancel, voice_style.direction(style), socket=socket)
-            pcm = voice_style.process(pcm, style)
+            raw = kokoro_voice.synthesize(plain, voice)
             if not preview:
                 voice_error = ""
-        except Exception as exc:
-            pcm = None
-            if cancel and cancel.is_set():
-                return
-            reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             if preview:
-                raise ValueError(reason) from exc
-            voice_error = f"Using system voice: {reason}"
+                raise ValueError(f"Kokoro unavailable: {exc}") from exc
+            voice_error = f"Kokoro unavailable, using system voice: {exc}"
             print(voice_error)
-            if reason != "Voice transcript mismatch":
-                retry_at = time.monotonic() + 30
+            raw = _synthesize_builtin(plain)
+        pcm = voice_style.process(raw, style)
+    elif voice == "windows":
+        pcm = voice_style.process(_synthesize_builtin(plain), style)
+    else:
+        for attempt in range(2):
+            try:
+                if isinstance(socket, Exception):
+                    raise socket
+                pcm = openai_voice.synthesize(plain, voice, cancel, voice_style.direction(style), socket=socket)
+                pcm = voice_style.process(pcm, style)
+                if not preview:
+                    voice_error = ""
+                break
+            except Exception as exc:
+                if not preview and attempt == 0 and not (cancel and cancel.is_set()):
+                    socket = None
+                    continue
+                if cancel and cancel.is_set():
+                    return
+                reason = str(exc) if type(exc) is ValueError else type(exc).__name__
+                if preview:
+                    raise ValueError(reason) from exc
+                voice_error = f"Skipped sentence: {reason}"
+                print(voice_error)
+                return
     if cancel and cancel.is_set():
         return
-    if pcm is None:
-        pcm = _synthesize_builtin(plain)
-        if voice == "windows":
-            pcm = voice_style.process(pcm, style)
     leveler = leveler or Leveler()
     audio = leveler.process(pcm) + leveler.flush()
     if config.DEBUG_SAVE_TTS and not preview:

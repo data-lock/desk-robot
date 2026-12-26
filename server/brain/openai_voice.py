@@ -3,24 +3,15 @@ import base64
 from contextlib import nullcontext
 import json
 import os
-import re
 import time
 
 import numpy as np
-from num2words import num2words
 import soxr
 from websockets.sync.client import connect
 
-from .settings import VOICES
+from .settings import OPENAI_VOICES
 MODEL = "gpt-realtime-2.1-mini"
 SAMPLE = "Good morning. It's great to be back at the desk with you."
-
-
-def normalized(text):
-    text = text.lower().replace("°c", " degrees celsius").replace("%", " percent")
-    text = re.sub(r"[-−](?=\d)", " minus ", text)
-    text = re.sub(r"\d+(?:\.\d+)?", lambda m: num2words(m[0]), text)
-    return re.findall(r"\w+", text.replace("’", "").replace("'", ""))
 
 
 def connection():
@@ -33,13 +24,12 @@ def connection():
 
 
 def synthesize(text, voice, cancel=None, direction="", *, socket=None):
-    if voice not in VOICES[1:]:
+    if voice not in OPENAI_VOICES:
         raise ValueError("Unknown OpenAI voice")
     start = time.monotonic()
     converter = soxr.ResampleStream(24000, 16000, 1, dtype="int16")
     audio = bytearray()
     carry = b""
-    transcript = ""
     with (connection() if socket is None else nullcontext(socket)) as ws:
         ws.send(json.dumps({"type": "response.create", "response": {
             "conversation": "none", "output_modalities": ["audio"], "tools": [],
@@ -67,13 +57,11 @@ def synthesize(text, voice, cancel=None, direction="", *, socket=None):
                 carry = chunk[end:]
                 if end:
                     audio.extend(converter.resample_chunk(np.frombuffer(chunk[:end], dtype="<i2")).tobytes())
-            elif kind == "response.output_audio_transcript.done":
-                transcript = event["transcript"]
             elif kind == "response.done":
                 if event["response"]["status"] != "completed":
                     raise ValueError("Incomplete OpenAI response")
                 break
     audio.extend(converter.resample_chunk(np.empty(0, dtype="int16"), last=True).tobytes())
-    if carry or not audio or not transcript or normalized(transcript) != normalized(text):
-        raise ValueError("Voice transcript mismatch")
+    if carry or not audio:
+        raise ValueError("Missing or incomplete voice audio")
     return bytes(audio)

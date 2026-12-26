@@ -19,7 +19,9 @@ import urllib.request
 from pathlib import Path
 
 from . import computer
-VOICES = ("windows", "cedar", "marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")
+OPENAI_VOICES = ("cedar", "marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")
+KOKORO_VOICES = ("am_fenrir", "am_michael", "bm_george", "bm_daniel", "af_heart", "bf_emma")
+VOICES = ("windows", *KOKORO_VOICES, *OPENAI_VOICES)
 
 PATH = Path(__file__).resolve().parent.parent / "settings.json"
 

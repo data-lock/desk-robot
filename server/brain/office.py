@@ -11,8 +11,13 @@ from urllib.parse import urlsplit
 
 
 def greeting(text: str) -> str | None:
-    match = re.fullmatch(r"\s*(?:good\s*(morning|night)|(hi|bye))[\s,!.?-]+rocke?y[\s,!.?-]*", text, re.I)
-    return (match[1] or match[2]).lower() if match else None
+    phrase = re.sub(r"[\s,!.?-]+", " ", text.lower()).strip()
+    named = re.fullmatch(r"(hi|good ?morning|bye) rocke?y", phrase)
+    if named:
+        return "morning" if named[1].startswith("good") else named[1]
+    # Only complete farewells can control devices without Rocky's name.
+    farewell = re.fullmatch(r"(?:(?:hey )?rocke?y )?good ?(night|bye)(?: rocke?y)?", phrase)
+    return farewell[1] if farewell else None
 
 
 def displays(on: bool) -> None:

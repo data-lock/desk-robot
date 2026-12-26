@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from brain import config, mouth, personality
+from brain import config, mouth, personality, settings
 
 
 class CharacterTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class CharacterTests(unittest.TestCase):
                 self.assertTrue(lines.get(key), f"missing the {key} line")
 
     def test_voice_settings(self):
-        self.assertIn(config.SPEECH_VOICE, mouth.openai_voice.VOICES)
+        self.assertIn(config.SPEECH_VOICE, settings.VOICES)
         self.assertIn(f"hey {config.ROBOT_NAME.lower()}", config.WAKE_PHRASES)
         self.assertIn(config.ROBOT_NAME, config.STT_PROMPT)
 

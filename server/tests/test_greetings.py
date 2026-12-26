@@ -6,13 +6,17 @@ from brain import main, office
 
 class GreetingTests(unittest.IsolatedAsyncioTestCase):
     def test_only_standalone_phrases(self):
-        for text in ("hi Rocky, what's next?", "say bye Rocky", "good night", "hey Rocky"):
+        for text in ("hi Rocky, what's next?", "say bye Rocky", "say good night", "hey Rocky",
+                     "goodbye everyone", "bye", "good morning", "Rocky, say goodbye"):
             self.assertIsNone(office.greeting(text))
 
     async def test_chat_and_office_actions(self):
         for text, arriving in (("Hi, Rocky!", True), ("Good morning Rocky", True),
                                ("Bye Rocky.", False), ("Goodnight Rocky", False),
-                               ("Good night, Rocky", False)):
+                               ("Good night, Rocky", False), ("Goodnight!", False),
+                               ("Good night.", False), ("Goodbye", False), ("Good-bye!", False),
+                               ("Goodbye, Rocky!", False), ("Hey Rocky, good night", False),
+                               ("Rocky, goodbye", False)):
             for enabled in (True, False):
                 with self.subTest(text=text, enabled=enabled), \
                      patch.dict(main.current_settings["home_assistant"], greetings=enabled, displays=True, office_lights="light.office"), \
