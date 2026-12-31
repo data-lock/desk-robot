@@ -124,11 +124,17 @@ def usage(response, model):
     usage = getattr(response, "usage", None)
     if not usage:
         return
-    cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
-    values = dict(input_tokens=usage.prompt_tokens, output_tokens=usage.completion_tokens, cached_tokens=cached)
+    if hasattr(usage, "input_tokens"):
+        details = getattr(usage, "input_tokens_details", None)
+        inputs, outputs = usage.input_tokens, usage.output_tokens
+    else:
+        details = getattr(usage, "prompt_tokens_details", None)
+        inputs, outputs = usage.prompt_tokens, usage.completion_tokens
+    cached = getattr(details, "cached_tokens", 0) or 0
+    values = dict(input_tokens=inputs, output_tokens=outputs, cached_tokens=cached)
     if model == "gpt-6-luna" and "api.openai.com" in config.LLM_BASE_URL:
-        values["estimated_usd"] = ((usage.prompt_tokens - cached) * 0.10 + cached * 0.01
-                                   + usage.completion_tokens * 0.50) / 1_000_000
+        values["estimated_usd"] = ((inputs - cached) * 0.10 + cached * 0.01
+                                   + outputs * 0.50) / 1_000_000
     # Model requests finish on worker threads. Only the event loop updates totals.
     pending_usage.put(values)
 
