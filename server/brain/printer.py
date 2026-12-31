@@ -1,11 +1,9 @@
-"""Read-only X2D event history. Only the six explicit notification events can produce speech."""
-import asyncio
+"""Read-only X2D event history. Six events have audible defaults. The dashboard can opt into additional reactions."""
 from copy import deepcopy
 from contextlib import closing
 from datetime import datetime
 import json
 import logging
-import os
 import re
 import sqlite3
 import time
@@ -14,7 +12,6 @@ from . import mqtt_events
 
 log = logging.getLogger(__name__)
 DEVICE = "bambu_lab_x2d"
-TOPIC = "home/events/v1/printer/+"
 TERMINAL = {"print_finished": "finished", "print_failed": "failed", "print_canceled": "canceled"}
 JOB = {*TERMINAL, "print_started", "print_paused", "print_layer_changed", "print_error", "print_error_cleared"}
 DEVICE_EVENTS = {"printer_error", "printer_error_cleared", "printer_missing_sdcard",
@@ -133,7 +130,7 @@ class Printer:
             row = db.execute("SELECT state FROM printer_events WHERE device=?", (DEVICE,)).fetchone()
         self.state = json.loads(row[0]) if row else {"seen": [], "jobs": {}, "device": {}}
 
-    def accept(self, event, now):
+    def accept(self, event, now, *, configured=False):
         if (event.domain != "printer" or event.device != DEVICE or event.name not in JOB | DEVICE_EVENTS
                 or event.uid in self.state["seen"] or event.at > now + 30):
             return None
@@ -147,7 +144,7 @@ class Printer:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("INSERT OR REPLACE INTO printer_events VALUES (?,?)", (DEVICE, json.dumps(state)))
         self.state = state
-        if event.name in ALERTS and not event.retained and now - event.at <= self.freshness:
+        if (configured or event.name in ALERTS) and not event.retained and now - event.at <= self.freshness:
             return line
         return None
 
@@ -161,6 +158,8 @@ class Printer:
         if group == "hardware":
             if fault(record, event):
                 return error_line(data)
+            if name == "printer_error_cleared":
+                return "The printer cleared a hardware fault."
         elif name == "printer_missing_sdcard":
             record["missing"] = True
             if at - record.get("last_alert", -SD_COOLDOWN) >= SD_COOLDOWN:
@@ -169,8 +168,10 @@ class Printer:
         elif name == "active_tray_changed":
             device[group] = {"at": at, **fields(data, ("filament", "filament_type", "filament_color"),
                              ("ams_index", "tray_index", "previous_ams_index", "previous_tray_index"))}
+            return "The active filament tray changed."
         elif name == "timelapse_downloaded":
             record["url"] = clean(data.get("url"), 512)
+            return "The printer timelapse downloaded."
 
     def job_event(self, state, event, now):
         name, data, at = event.name, event.data, event.at
@@ -216,7 +217,7 @@ class Printer:
         if job.get("closed"):
             fault(job, event)
             job["at"] = at
-            return
+            return "The print fault cleared."
         job["at"] = at
         details = fields(data, ("task_name", "filename", "filament_type", "filament_color"),
                          ("layer", "total_layers", "estimated_duration_minutes", "estimated_weight_grams"))
@@ -233,12 +234,24 @@ class Printer:
             return start_line(job)
         if name == "print_paused":
             job["status"] = "paused"
+            return display(job) + " is paused."
+        elif name == "print_layer_changed":
+            layer = job.get("layer")
+            total = job.get("total_layers")
+            if layer is not None:
+                count = f" of {total}" if total else ""
+                return f"{display(job)} is on layer {layer}{count}."
+            return "The print layer changed."
         elif name in ("print_error", "print_error_cleared"):
             if fault(job, event):
                 return error_line(data)
+            if name == "print_error_cleared":
+                return "The print fault cleared."
         elif name in TERMINAL:
             job.update(status=TERMINAL[name], closed=True)
             job.pop("eta", None)
+            if name == "print_canceled":
+                return display(job) + " was canceled."
             if name == "print_finished":
                 return display(job) + " has finished printing."
             if name == "print_failed":
@@ -286,63 +299,3 @@ def read(args):
                 result[key] = public(item)
         return result
     return json.dumps(public(monitor.snapshot(time.time()))), None
-
-
-class Consumer:
-    """Bridge Paho's network thread to one ordered writer and a separate speech queue."""
-    def __init__(self, path, speak, busy, aside=None):
-        global monitor
-        try:
-            freshness = max(0, int(os.getenv("MQTT_EVENT_FRESHNESS_SECONDS", "300")))
-        except ValueError:
-            freshness = 300
-        self.printer = monitor = Printer(path, freshness)
-        self.loop = asyncio.get_running_loop()
-        self.pending = asyncio.Queue(256)
-        self.alerts = asyncio.Queue(32)
-        self.speak = speak
-        self.aside = aside
-        self.busy = busy
-
-    def receive(self, message):
-        event = mqtt_events.decode(message)
-        if event and not self.loop.is_closed():
-            self.loop.call_soon_threadsafe(self.enqueue, event)
-
-    def enqueue(self, event):
-        try:
-            self.pending.put_nowait(event)
-        except asyncio.QueueFull:
-            log.warning("Printer event queue full")
-
-    async def consume(self):
-        while True:
-            event = await self.pending.get()
-            try:
-                line = await asyncio.to_thread(self.printer.accept, event, time.time())
-                if line:
-                    layers = self.printer.snapshot(time.time())["last_job"].get("total_layers")
-                    self.alerts.put_nowait((event.at + self.printer.freshness, event.name, line, layers))
-            except Exception as exc:
-                log.warning("Printer event processing failed (%s)", type(exc).__name__)
-            finally:
-                self.pending.task_done()
-
-    async def announce(self):
-        while True:
-            deadline, name, line, layers = await self.alerts.get()
-            try:
-                aside = ""
-                if self.aside and name in ("print_started", "print_finished") and time.time() <= deadline:
-                    try:
-                        aside = await asyncio.wait_for(asyncio.to_thread(self.aside, name, layers), 5)
-                    except Exception as exc:
-                        log.warning("Printer commentary skipped (%s)", type(exc).__name__)
-                while self.busy() and time.time() <= deadline:
-                    await asyncio.sleep(0.25)
-                if time.time() <= deadline:
-                    await self.speak(name, line, aside)
-            except Exception as exc:
-                log.warning("Printer announcement failed (%s)", type(exc).__name__)
-            finally:
-                self.alerts.task_done()

@@ -5,6 +5,7 @@ import json
 import logging
 
 log = logging.getLogger(__name__)
+TOPIC = "home/events/v1/#"
 
 
 @dataclass(frozen=True)

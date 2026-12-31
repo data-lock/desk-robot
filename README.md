@@ -434,22 +434,45 @@ characters and carry full text in the attribute matching the field name.
 Broker subscribers can read this text. Consider excluding the two text sensors,
 Speech and Level recent from Home Assistant Recorder for privacy and storage.
 
+### MQTT Events dashboard
+
+Open [MQTT Events](http://localhost:8766/#events) on the brain computer.
+Rocky subscribes at QoS 1 to `home/events/v1/#` using his existing MQTT
+connection. Each valid Home Assistant v1 event is identified by domain,
+device ID and event name. New combinations appear automatically and start
+silent. The 13 Bambu Lab X2D events are listed from the start.
+
+Select an event and choose Silent, Speak, AI dialogue, Expression only or
+Expression + motion. **Save reaction** applies changes immediately.
+**Load defaults** previews the original settings until you save. A custom
+spoken line replaces the automatic description. AI mode adds a brief
+remark using the configured chat model. Only the event label, optional
+printer layer count and your custom text and instructions are supplied as
+event context. Publisher messages and arbitrary payloads are excluded.
+
+Quiet hours use the brain computer's clock and can cross midnight. Cooldown
+is per device event. High priority moves a queued reaction ahead of normal
+ones without interrupting speech or bypassing conditions. Person in view
+requires live camera perception. Rules and last event times persist locally
+in `rocky-stats.sqlite3` for up to 256 combinations. Live activity shows
+the latest 80 deliveries since startup, including suppressed reactions.
+
 ### Bambu Lab X2D printer events
 
-When MQTT is enabled, Rocky subscribes to `home/events/v1/printer/+` at QoS 1
-on the existing connection. The broker account needs read access to that filter.
+Printer messages use `home/events/v1/printer/+` under the shared subscription.
+The broker account needs read access to the shared filter.
 No new credentials, printer commands or Home Assistant changes are needed.
 Restart the brain after changing settings. The publisher must already send
 version 1 events for `bambu_lab_x2d`. Missed events cannot be replayed.
 
-Rocky uses his normal voice for starts, successful finishes and faults.
+By default Rocky uses his normal voice for starts, successful finishes and faults.
 For starts and successful finishes his chat model can add a brief personal
 remark. The request includes the event type and optional layer count, with
 no task name, filename, tools or conversation history. If the model is
 unavailable, the factual line still plays. Outside focus mode you can reply
 without a wake word for at least 15 seconds after the announcement.
 Pauses, cancellations, layers, tray changes, fault clears and timelapses
-are silent. Ask “What layer was my print on?” or “Which filament tray
+are silent unless enabled. Ask “What layer was my print on?” or “Which filament tray
 was last reported?” for the last observation. Current remaining time still
 uses the configured Home Assistant sensor. A layer count is not a time estimate.
 

@@ -1421,20 +1421,32 @@ async def converse(question: str, ended_at: float | None = None, heard_at: float
     return True
 
 
-async def announce_printer(event, line, aside):
+async def announce_printer(event, line, aside, *, rule=None, is_printer=True):
     """Keep the factual report intact and let the human answer without another wake word."""
     global awake_until
     mood = {"print_started": "excited", "print_finished": "happy"}.get(event, "sad")
+    mode = rule["mode"] if rule else "speak"
+    if rule:
+        mood = rule["face"]
+    if mode in ("face", "gesture") and robot_socket is None:
+        return False
     previous = current_emotion
     if not focus.active:
         awake_until = max(awake_until, time.time() + 15)
         await wake_up()
     await send_to_robot({"type": "emotion", "name": mood})
     try:
-        await say(f"{line} {aside}".strip())
+        if mode in ("face", "gesture"):
+            if mode == "gesture" and body is not None:
+                body.test(mood)
+            await asyncio.sleep(3)
+            return True
+        pcm = await say(f"{line} {aside}".strip())
+        if not pcm:
+            return False
         if not focus.active:
             awake_until = max(awake_until, time.time() + 15)
-            if brain is not None:
+            if brain is not None and is_printer:
                 brain.printer_context = (time.monotonic() + 30, event, aside)
     finally:
         if current_emotion == mood:
@@ -1562,6 +1574,11 @@ def _number(payload: dict, key: str, lo: float, hi: float) -> float:
 
 async def _console_command(action: str, payload: dict) -> dict:
     global awake_until, speaker_out
+    if action == "mqtt-events":
+        if telemetry.events is None:
+            raise ValueError("MQTT events unavailable. Check MQTT_HOST and the server log.")
+        return {"broker": mqtt_stats.status, "subscription": mqtt_stats.subscription,
+                **await telemetry.events.dashboard(payload)}
     if action == "emotion":
         name = payload.get("name")
         if name not in config.EMOTIONS:
