@@ -6,6 +6,8 @@ import time
 
 import paho.mqtt.client as mqtt
 
+from . import printer
+
 ROOT = "desk_robot/rocky"
 status = "disabled"
 discover = threading.Event()
@@ -14,7 +16,7 @@ next_availability = 0.0
 BINARY = {"robot", "awake", "speaking", "thinking", "listening", "camera_stalled"}
 
 
-def start():
+def start(on_printer=None):
     global status
     host = os.getenv("MQTT_HOST")
     if not host:
@@ -30,6 +32,8 @@ def start():
         client.on_connect = connected
         client.on_disconnect = disconnected
         client.on_message = birth
+        if on_printer:
+            client.message_callback_add(printer.TOPIC, lambda client, userdata, msg: on_printer(msg))
         client.max_queued_messages_set(200)
         client.reconnect_delay_set(2, 60)
         client.connect_async(host, int(os.getenv("MQTT_PORT", 8883 if tls else 1883)), keepalive=30)
@@ -51,6 +55,18 @@ def connected(client, userdata, flags, reason, properties):
         return
     status = "connected"
     client.subscribe("homeassistant/status")
+    rc, printer_mid = client.subscribe(printer.TOPIC, qos=1)
+    if rc != mqtt.MQTT_ERR_SUCCESS:
+        print("MQTT printer subscription could not be sent")
+
+    def subscribed(client, userdata, mid, reasons, properties):
+        if mid == printer_mid:
+            if not reasons or reasons[0].is_failure:
+                print("MQTT printer subscription rejected; check broker read permissions")
+            else:
+                print(f"MQTT printer subscription active (QoS {reasons[0].value})")
+
+    client.on_subscribe = subscribed
     discover.set()
 
 
@@ -61,7 +77,7 @@ def disconnected(client, userdata, flags, reason, properties):
 
 
 def birth(client, userdata, message):
-    if message.payload == b"online":
+    if message.topic == "homeassistant/status" and message.payload == b"online":
         discover.set()
 
 

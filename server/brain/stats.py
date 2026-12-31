@@ -4,13 +4,14 @@ from collections import Counter
 from contextlib import closing
 from datetime import date
 import json
+import os
 from pathlib import Path
 from queue import SimpleQueue
 import re
 import sqlite3
 import time
 
-from . import config, mqtt_stats
+from . import config, mqtt_stats, printer
 
 DB = Path(__file__).resolve().parents[1] / "rocky-stats.sqlite3"
 COUNTERS = ("words_heard", "words_spoken", "conversations", "wakeups", "awake_s", "asleep_s",
@@ -139,9 +140,18 @@ def usage(response, model):
     pending_usage.put(values)
 
 
-async def run(eyes, state, interaction_state):
+async def run(eyes, state, interaction_state, speak, busy, aside):
     stats.load(DB)
-    client = mqtt_stats.start()
+    consumer = None
+    if os.getenv("MQTT_HOST"):
+        try:
+            consumer = printer.Consumer(DB, speak, busy, aside)
+        except (sqlite3.Error, ValueError) as exc:
+            print(f"Printer history unavailable ({type(exc).__name__})")
+    client = mqtt_stats.start(consumer.receive if consumer else None)
+    tasks = []
+    if client and consumer:
+        tasks = [asyncio.create_task(consumer.consume()), asyncio.create_task(consumer.announce())]
     next_save = next_sample = 0
     share_text = mqtt_stats.share_text()
     try:
@@ -170,6 +180,9 @@ async def run(eyes, state, interaction_state):
                 next_save = time.monotonic() + 15
             await asyncio.sleep(min(0.2 if connected else 1, max(0, next_sample - time.monotonic())))
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         stats.drain_usage()
         save(DB, stats.checkpoint())
         if client:

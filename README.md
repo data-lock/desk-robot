@@ -434,6 +434,34 @@ characters and carry full text in the attribute matching the field name.
 Broker subscribers can read this text. Consider excluding the two text sensors,
 Speech and Level recent from Home Assistant Recorder for privacy and storage.
 
+### Bambu Lab X2D printer events
+
+When MQTT is enabled, Rocky subscribes to `home/events/v1/printer/+` at QoS 1
+on the existing connection. The broker account needs read access to that filter.
+No new credentials, printer commands or Home Assistant changes are needed.
+Restart the brain after changing settings. The publisher must already send
+version 1 events for `bambu_lab_x2d`. Missed events cannot be replayed.
+
+Rocky uses his normal voice for starts, successful finishes and faults.
+For starts and successful finishes his chat model can add a brief personal
+remark. The request includes the event type and optional layer count, with
+no task name, filename, tools or conversation history. If the model is
+unavailable, the factual line still plays. Outside focus mode you can reply
+without a wake word for at least 15 seconds after the announcement.
+Pauses, cancellations, layers, tray changes, fault clears and timelapses
+are silent. Ask “What layer was my print on?” or “Which filament tray
+was last reported?” for the last observation. Current remaining time still
+uses the configured Home Assistant sensor. A layer count is not a time estimate.
+
+Retained messages and events older than `MQTT_EVENT_FRESHNESS_SECONDS`
+(default 300) never trigger speech. Missing SD alerts have a 30-minute
+cooldown. A failure within a minute of a job error normally adds no alert.
+Rocky stores up to 512 event IDs, 32 jobs and the latest device observations
+in the `printer_events` table of `server/rocky-stats.sqlite3`. These can include
+task names, filenames, fault descriptions and media references. Rocky never
+opens the references. Asked-for summaries omit URLs and opaque IDs. If MQTT
+text sharing is enabled, spoken lines also appear in the existing live feed.
+
 ### Home Assistant face and camera
 
 The active pack is retained on `desk_robot/rocky/face_pack`. Its `pack`
