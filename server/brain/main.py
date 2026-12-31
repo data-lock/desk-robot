@@ -1150,7 +1150,8 @@ class SpokenReply:
         finally:
             if self.text:
                 eyes.last_said = self.text   # before the live track goes, so the page never flicks back
-                computer.controller.said(self.text)   # a shortcut's "Run X?" only counts if X was said
+                if self.allow_home:  # Never arm a pending shortcut from an unsolicited announcement.
+                    computer.controller.said(self.text)
             speech_now = None
             if body is not None:
                 body.quiet()
@@ -1418,6 +1419,26 @@ async def converse(question: str, ended_at: float | None = None, heard_at: float
         telemetry.stats.add(response_s_sum=tl.marks["speaking"] - ended_at, response_s_count=1)
     tl.report()
     return True
+
+
+async def announce_printer(event, line, aside):
+    """Keep the factual report intact and let the human answer without another wake word."""
+    global awake_until
+    mood = {"print_started": "excited", "print_finished": "happy"}.get(event, "sad")
+    previous = current_emotion
+    if not focus.active:
+        awake_until = max(awake_until, time.time() + 15)
+        await wake_up()
+    await send_to_robot({"type": "emotion", "name": mood})
+    try:
+        await say(f"{line} {aside}".strip())
+        if not focus.active:
+            awake_until = max(awake_until, time.time() + 15)
+            if brain is not None:
+                brain.printer_context = (time.monotonic() + 30, event, aside)
+    finally:
+        if current_emotion == mood:
+            await send_to_robot({"type": "emotion", "name": previous})
 
 
 async def say(text: str) -> bytes:
@@ -2057,7 +2078,12 @@ async def main() -> None:
     async with websockets.serve(handle_robot, "0.0.0.0", config.PORT, max_size=1024 * 1024,  # snapshots ~40-300 KB
                                 origins=["file://", None]):
         voice_task = asyncio.create_task(voice_loop())
-        stats_task = asyncio.create_task(telemetry.run(eyes, console_state, interaction_state))
+        def printer_busy():
+            return (focus_busy() or speech_now is not None or mouth.preview_running
+                    or (ears is not None and (ears.hearing or ears.transcribing)))
+
+        stats_task = asyncio.create_task(telemetry.run(
+            eyes, console_state, interaction_state, announce_printer, printer_busy, brain.printer_aside))
         doze_task = asyncio.create_task(doze_loop())
         head_task = asyncio.create_task(head_loop())
         mic_task = asyncio.create_task(mic_watch())
