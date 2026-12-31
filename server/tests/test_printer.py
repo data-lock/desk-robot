@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import tempfile
 import unittest
 
-from brain import mqtt_events, mqtt_stats, printer
+from brain import mqtt_events, mqtt_stats, mqtt_reactions, printer
 
 ROOT = "home/events/v1/printer/"
 NOW = 1798725600
@@ -39,17 +39,17 @@ def simulate_policy(tmp_path, name):
     async def simulate():
         sink = AsyncMock()
         aside = Mock(return_value="Amaze!")
-        consumer = printer.Consumer(tmp_path / (name + ".sqlite3"), sink, lambda: False, aside)
+        consumer = mqtt_reactions.Consumer(tmp_path / (name + ".sqlite3"), sink, lambda: False, aside)
         with patch.object(mqtt_stats.mqtt, "Client") as factory:
             client = mqtt_stats.start(consumer.receive)
             assert client == factory.return_value
             client.subscribe.return_value = (0, 2)
             for _ in range(2):
                 client.on_connect(client, None, None, SimpleNamespace(is_failure=False), None)
-            client.subscribe.assert_any_call("home/events/v1/printer/+", qos=1)
+            client.subscribe.assert_any_call("home/events/v1/#", qos=1)
             assert not client.publish.called
             topic, callback = client.message_callback_add.call_args.args
-            assert topic == ROOT + "+"
+            assert topic == "home/events/v1/#"
             tasks = [asyncio.create_task(consumer.consume()), asyncio.create_task(consumer.announce())]
             try:
                 for _ in range(2):
@@ -68,7 +68,7 @@ def simulate_policy(tmp_path, name):
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
 
-    with patch.dict(printer.os.environ, MQTT_HOST="mock.invalid", MQTT_EVENT_FRESHNESS_SECONDS="300"), \
+    with patch.dict(mqtt_reactions.os.environ, MQTT_HOST="mock.invalid", MQTT_EVENT_FRESHNESS_SECONDS="300"), \
             patch.object(printer, "monitor", None), patch.object(mqtt_stats, "status", "disabled"), \
             patch.object(mqtt_stats, "discover", Mock()):
         asyncio.run(simulate())

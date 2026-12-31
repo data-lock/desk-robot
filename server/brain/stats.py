@@ -11,13 +11,14 @@ import re
 import sqlite3
 import time
 
-from . import config, mqtt_stats, printer
+from . import config, mqtt_stats, mqtt_reactions
 
 DB = Path(__file__).resolve().parents[1] / "rocky-stats.sqlite3"
 COUNTERS = ("words_heard", "words_spoken", "conversations", "wakeups", "awake_s", "asleep_s",
             "speaking_s", "presence_events", "presence_s", "camera_stalls", "disconnects",
             "frames", "input_tokens", "output_tokens", "cached_tokens", "estimated_usd")
 snapshot = {}
+events = None
 pending_usage = SimpleQueue()
 
 
@@ -141,13 +142,16 @@ def usage(response, model):
 
 
 async def run(eyes, state, interaction_state, speak, busy, aside):
+    global events
     stats.load(DB)
     consumer = None
     if os.getenv("MQTT_HOST"):
         try:
-            consumer = printer.Consumer(DB, speak, busy, aside)
+            consumer = mqtt_reactions.Consumer(DB, speak, busy, aside, lambda: (
+                snapshot.get("live", {}).get("awake", False), bool(snapshot.get("live", {}).get("people"))))
         except (sqlite3.Error, ValueError) as exc:
-            print(f"Printer history unavailable ({type(exc).__name__})")
+            print(f"MQTT events unavailable ({type(exc).__name__})")
+    events = consumer
     client = mqtt_stats.start(consumer.receive if consumer else None)
     tasks = []
     if client and consumer:

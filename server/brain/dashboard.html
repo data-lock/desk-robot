@@ -436,6 +436,33 @@
     .memPager { justify-content:space-between; }
     #memCount { flex:1 0 65%; }
   }
+  #t-events { white-space:nowrap }
+  .event-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:16px; margin-bottom:16px }
+  .event-grid > * { min-width:0 }
+  #p-events .label { display:flex; align-items:center; justify-content:space-between; gap:8px }
+  #ev-status[data-on=true] { color:var(--ok) }
+  #ev-list, #ev-log { overflow:auto; max-height:460px; margin:12px 0 0; scrollbar-color:var(--line-strong) transparent }
+  #ev-log { max-height:260px }
+  #ev-list button, #ev-log > div { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 9px;
+    border-bottom:1px solid var(--line); font:14px var(--body); text-align:left; overflow-wrap:anywhere; width:100% }
+  #ev-list button { background:transparent; color:var(--ink); letter-spacing:0; text-transform:none; clip-path:none; border-radius:4px }
+  #ev-list button::before { display:none }
+  #ev-list button:hover { background:var(--well) }
+  #ev-list button[aria-pressed=true] { background:var(--amber-dim); box-shadow:inset 3px 0 var(--amber) }
+  #p-events small, #ev-source { display:block; font:11px/1.6 var(--mono); color:var(--muted); overflow-wrap:anywhere }
+  #p-events .ev-mode { font:600 12px var(--body); color:var(--amber); flex:none }
+  #p-events .ev-mode.off { color:var(--muted); font-weight:400 }
+  #ev-form { display:grid; gap:14px; margin-top:14px }
+  #ev-form label { display:grid; gap:5px; font:13px var(--body); color:var(--ink); min-width:0 }
+  #ev-form .check { display:flex; align-items:center; gap:6px }
+  #ev-form input:not([type=checkbox]), #ev-form select { min-width:0; width:100%; box-sizing:border-box }
+  #ev-form input[type=number] { padding:8px; background:var(--well); border:1px solid var(--line-strong); color:var(--ink); border-radius:3px }
+  .ev-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  #ev-log time { font:12px var(--mono); color:var(--muted); flex:none }
+  #ev-log .ev-title { flex:1 }
+  #ev-log b { font:12px var(--body); color:var(--muted) }
+  #ev-log b[data-done=true] { color:var(--ok) }
+  @media(max-width:780px) { .event-grid { grid-template-columns:1fr } #ev-list { max-height:260px } }
 </style>
 </head>
 <body>
@@ -619,6 +646,7 @@
     <button type="button" role="tab" id="t-memory" aria-controls="p-memory" aria-selected="false" tabindex="-1">Memory</button>
     <button type="button" role="tab" id="t-chars" aria-controls="p-chars" aria-selected="false" tabindex="-1">Personalities</button>
     <button type="button" role="tab" id="t-faces" aria-controls="p-faces" aria-selected="false" tabindex="-1">Faces</button>
+    <button type="button" role="tab" id="t-events" aria-controls="p-events" aria-selected="false" tabindex="-1">MQTT Events</button>
     <button type="button" role="tab" id="t-log" aria-controls="p-log" aria-selected="false" tabindex="-1">Log</button>
   </nav>
 
@@ -1078,6 +1106,57 @@
   </section>
 
   <!-- ══ LOG ══════════════════════════════════════════════════════════ -->
+  <section role="tabpanel" id="p-events" aria-labelledby="t-events" hidden>
+    <div class="event-grid">
+      <div class="card">
+        <h2 class="label">MQTT events <span class="sub" id="ev-status">Connecting</span></h2>
+        <p class="hint">New events on <code>home/events/v1/#</code> start silent. Choose a device event to edit its reaction.</p>
+        <div class="row" style="margin-top:14px">
+          <input type="search" id="ev-search" placeholder="Find event or device" aria-label="Find event or device">
+          <select id="ev-filter" aria-label="Filter reactions"><option value="">All events</option><option value="on">Active</option><option value="off">Silent</option></select>
+        </div>
+        <div id="ev-list"></div>
+      </div>
+      <div class="card">
+        <h2 class="label" id="ev-name">Reaction</h2>
+        <div id="ev-source"></div>
+        <form id="ev-form" hidden>
+          <div class="ev-pair">
+            <label>Reaction<select name="mode">
+              <option value="silent">Silent</option><option value="speak">Speak</option><option value="ai">AI dialogue</option>
+              <option value="face">Expression only</option><option value="gesture">Expression + motion</option>
+            </select></label>
+            <label data-when="active">Expression<select name="face"></select></label>
+          </div>
+          <p class="hint" id="ev-explain"></p>
+          <label data-when="speech">Spoken line (optional)<input name="text" type="text" maxlength="240" placeholder="Use the automatic event description"></label>
+          <label data-when="ai">AI instructions (optional)<input name="instruction" type="text" maxlength="240" placeholder="Celebrate like a proud engineer"></label>
+          <div class="ev-pair" data-when="active">
+            <label>Cooldown in seconds<input name="cooldown" type="number" min="0" max="86400" required></label>
+            <label>Queue priority<select name="priority"><option value="normal">Normal</option><option value="high">High</option></select></label>
+          </div>
+          <div data-when="active">
+            <div class="ev-pair">
+              <label>Quiet from<input type="time" name="start"></label>
+              <label>Quiet until<input type="time" name="end"></label>
+            </div>
+            <p class="hint">Server local time. Leave both blank for no quiet hours.</p>
+          </div>
+          <div class="ev-pair" data-when="active">
+            <label class="check"><input name="awake" type="checkbox"> Only when awake</label>
+            <label class="check"><input name="presence" type="checkbox"> Person in view</label>
+          </div>
+          <div class="row"><button class="primary" type="submit" id="ev-save">Save reaction</button>
+            <button type="button" id="ev-reset">Load defaults</button><span class="hint" id="ev-note" role="status"></span></div>
+        </form>
+      </div>
+    </div>
+    <div class="card">
+      <h2 class="label">Live activity <span class="sub">Last 80 deliveries</span></h2>
+      <div id="ev-log"></div>
+    </div>
+  </section>
+
   <section role="tabpanel" id="p-log" aria-labelledby="t-log" hidden>
     <div class="card">
       <h2 class="label"><span>Server output</span><span class="sub" id="lognote"></span></h2>
@@ -1545,6 +1624,7 @@ const FaceKit = (() => {
     if (tab.id === "t-faces") loadFaces();
     else if (typeof restoreRobotFace === "function") { $("livemirror").checked = false; restoreRobotFace(); }
     if (tab.id === "t-log") scrollLog(true);
+    if (tab.id === "t-events") refreshEvents();
     updateStream();
   }
   tabs.forEach((tab, i) => {
@@ -2818,6 +2898,126 @@ const FaceKit = (() => {
 
   // ── log ────────────────────────────────────────────────────────────────
   let logSeq = 0, stick = true;
+  // MQTT rules live on the server. Poll only while visible and never overwrite a draft.
+  const evForm = $("ev-form"), evField = name => evForm.elements.namedItem(name);
+  const evLabel = value => value.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+  const evKey = event => JSON.stringify(event.key);
+  const evClock = stamp => new Date(stamp * 1000).toLocaleTimeString();
+  const evModes = Object.fromEntries([...evField("mode").options].map(o => [o.value, o.textContent]));
+  let evRows = [], evSelected = "", evDirty = false, evLoading = false, evSaving = false, evVersion = "";
+  function evNode(tag, text, cls = "") {
+    const node = document.createElement(tag);
+    node.textContent = text; node.className = cls;
+    return node;
+  }
+  function evSummary(item) {
+    const [domain, device, name] = item.key;
+    const label = evNode("span", evLabel(name), "ev-title");
+    label.append(evNode("small", domain + " / " + device));
+    return label;
+  }
+  function evList() {
+    const filter = $("ev-filter").value, search = $("ev-search").value.toLowerCase().replaceAll("_", " ");
+    const list = $("ev-list"), nodes = [];
+    for (const item of evRows) {
+      const silent = item.rule.mode === "silent";
+      if (filter && filter !== (silent ? "off" : "on")) continue;
+      if (!item.key.join(" ").toLowerCase().replaceAll("_", " ").includes(search)) continue;
+      const button = evNode("button", "");
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(evKey(item) === evSelected));
+      const badge = evNode("span", evModes[item.rule.mode], "ev-mode" + (silent ? " off" : ""));
+      const when = item.last ? new Date(item.last * 1000).toLocaleString() : "Not seen yet";
+      badge.append(evNode("small", when));
+      button.append(evSummary(item), badge);
+      button.onclick = () => {
+        if (evSaving || (evDirty && !confirm("Discard unsaved reaction changes?"))) return;
+        evEdit(item);
+      };
+      nodes.push(button);
+    }
+    list.replaceChildren(...(nodes.length ? nodes : [evNode("p", "No matching events.", "hint")]));
+  }
+  function evShow() {
+    const mode = evField("mode").value;
+    for (const el of evForm.querySelectorAll("[data-when]")) {
+      el.hidden = !({active: mode !== "silent", speech: ["ai","speak"].includes(mode), ai: mode === "ai"})[el.dataset.when];
+    }
+    $("ev-explain").textContent = ({
+      silent: "Keep track of this event without interrupting you.",
+      speak: "Speak once. A custom line replaces the automatic description.",
+      ai: "Speak the event, then add a short remark in character. Custom lines and instructions go to the model.",
+      face: "Show this expression for three seconds without speaking.",
+      gesture: "Show this expression and use Rocky’s body language when movement is available."
+    })[mode];
+  }
+  function evEdit(item, defaults = false) {
+    evSelected = evKey(item);
+    $("ev-name").textContent = evLabel(item.key[2]);
+    $("ev-source").textContent = item.key[1] + " / home/events/v1/" + item.key[0] + "/" + item.key[2];
+    for (const [k,v] of Object.entries(defaults ? item.default : item.rule)) {
+      const field = evField(k);
+      if (field.type === "checkbox") field.checked = v; else field.value = v;
+    }
+    evForm.hidden = false; evDirty = defaults;
+    $("ev-note").textContent = defaults ? "Save to apply" : "";
+    evShow(); evList();
+  }
+  function evRender(data) {
+    const state = data.broker === "connected" && data.subscription !== "active" ? "Subscription " + data.subscription : data.broker;
+    $("ev-status").textContent = state + " / " + data.events.length + " events";
+    $("ev-status").dataset.on = state === "connected";
+    if (!evField("face").options.length) {
+      for (const face of data.faces) evField("face").add(new Option(evLabel(face), face));
+    }
+    const version = JSON.stringify(data.events);
+    if (evVersion !== version) {
+      const before = evRows.find(e => evKey(e) === evSelected);
+      evRows = data.events; evVersion = version;
+      const item = evRows.find(e => evKey(e) === evSelected) || evRows.find(e => e.key[2] === "print_started") || evRows[0];
+      if (!evDirty && item && JSON.stringify(before?.rule) !== JSON.stringify(item.rule)) evEdit(item);
+      else evList();
+    }
+    const log = $("ev-log");
+    const rows = data.log.map(entry => {
+      const row = evNode("div", ""), result = evNode("b", entry.result);
+      result.dataset.done = ["Spoken","AI dialogue","Gesture","Expression","Spoken fallback"].includes(entry.result);
+      row.append(evNode("time", evClock(entry.received)), evSummary(entry), result);
+      return row;
+    });
+    log.replaceChildren(...(rows.length ? rows : [evNode("p", "Waiting for events since server startup.", "hint")]));
+  }
+  async function refreshEvents() {
+    if (evLoading || evSaving || $("p-events").hidden || document.hidden) return;
+    evLoading = true;
+    try {
+      const data = await post("/api/mqtt-events");
+      if (!evSaving) evRender(data);
+    } catch (e) {
+      $("ev-status").textContent = "Unavailable"; $("ev-status").dataset.on = "false";
+      $("ev-log").textContent = e.message;
+    } finally { evLoading = false; }
+  }
+  $("ev-search").oninput = $("ev-filter").onchange = evList;
+  evForm.oninput = () => { evDirty = true; $("ev-note").textContent = "Unsaved"; evShow(); };
+  $("ev-reset").onclick = () => evEdit(evRows.find(e => evKey(e) === evSelected), true);
+  evForm.onsubmit = async e => {
+    e.preventDefault();
+    if (evSaving) return;
+    const rule = {};
+    for (const field of evForm.elements) if (field.name)
+      rule[field.name] = field.type === "checkbox" ? field.checked : field.type === "number" ? field.valueAsNumber : field.value;
+    evSaving = true;
+    for (const field of evForm.elements) field.disabled = true;
+    try {
+      const data = await post("/api/mqtt-events", {key:JSON.parse(evSelected), rule});
+      evDirty = false; evRender(data);
+      $("ev-note").textContent = "Saved";
+    } catch (err) { toast(err.message, true); }
+    finally { evSaving = false; for (const field of evForm.elements) field.disabled = false; }
+  };
+  setInterval(refreshEvents, 2000);
+
   const logEl = $("log");
   logEl.addEventListener("scroll", () => { stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30; });
   function scrollLog(force) { if (force || stick) logEl.scrollTop = logEl.scrollHeight; }
@@ -2853,7 +3053,7 @@ const FaceKit = (() => {
   // ── start ──────────────────────────────────────────────────────────────
   const clock = () => { $("clock").textContent = new Date().toLocaleTimeString([], { hour12: false }); };
   clock(); setInterval(clock, 1000);
-  const first = $({ "#memory": "t-memory", "#settings": "t-settings", "#personalities": "t-chars", "#faces": "t-faces", "#log": "t-log" }[location.hash] || store.get("rocky-tab") || "t-live");
+  const first = $({ "#events": "t-events", "#memory": "t-memory", "#settings": "t-settings", "#personalities": "t-chars", "#faces": "t-faces", "#log": "t-log" }[location.hash] || store.get("rocky-tab") || "t-live");
   selectTab(first || tabs[0]);
 })();
 </script>
