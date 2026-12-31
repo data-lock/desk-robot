@@ -386,6 +386,21 @@ If the list is empty, check the URL, token, permissions and sensor units,
 then refresh. A saved ID can remain visible when discovery fails.
 Clearing a dropdown with **None** removes the saved selection.
 
+### Voice news briefings
+
+Ask “Rocky, check the news” for a roundup from CBC, BBC and SVT.
+“What's on SVT?” can be made explicit with “Check SVT news in English.”
+Ask “What is CBC reporting about Canadian housing?” for a topic search.
+
+Rocky reads the latest five feed entries per requested publisher on demand.
+His chat model selects and summarizes stories. For specific topics Rocky sends
+model-generated search terms to OpenAI web search restricted to the requested
+publishers. This can incur extra search charges beyond the token estimate.
+Set `OPENAI_API_KEY` or use the existing direct OpenAI chat credentials.
+`NEWS_MODEL` optionally selects a Responses model with web search support.
+If search fails, Rocky checks the feeds for relevant headlines instead.
+Search and feed results expire from conversation history after the turn.
+
 ### Optional MQTT statistics
 
 Rocky stores daily totals in `server/rocky-stats.sqlite3`. Leave `MQTT_HOST`
