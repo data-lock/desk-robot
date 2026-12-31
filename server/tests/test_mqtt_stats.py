@@ -45,6 +45,26 @@ def test_discovery_and_disable_text():
         assert json.loads(client.publish.call_args.args[1]) == {"awake": "ON"}
 
 
+def test_availability_refresh_without_discovery(monkeypatch):
+    client = Mock()
+    monkeypatch.setattr(mqtt, "next_availability", 0.0)
+    monkeypatch.setattr(mqtt, "face_pending", False)
+    monkeypatch.setattr(mqtt, "time", Mock())
+    mqtt.discover.clear()
+    for now, rc, expected in [(1, 0, True), (30, 0, False), (31, 1, True), (32, 0, True)]:
+        client.reset_mock()
+        client.publish.return_value.rc = rc
+        mqtt.time.monotonic.return_value = now
+        mqtt.publish(client, dict(live={}, today={}, lifetime={}))
+        if expected:
+            client.publish.assert_any_call(mqtt.ROOT + "/availability", "online", qos=1, retain=True)
+        assert client.publish.call_count == 1 + int(expected)
+    client.reset_mock()
+    mqtt.discover.set()
+    mqtt.publish(client, dict(live={}, today={}, lifetime={}))
+    client.publish.assert_any_call(mqtt.ROOT + "/availability", "online", qos=1, retain=True)
+
+
 def test_face_pack_retained_on_change_and_rediscovery(monkeypatch):
     client = Mock()
     client.publish.return_value.rc = 0

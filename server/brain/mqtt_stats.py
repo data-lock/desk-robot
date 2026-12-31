@@ -2,12 +2,15 @@
 import json
 import os
 import threading
+import time
 
 import paho.mqtt.client as mqtt
 
 ROOT = "desk_robot/rocky"
 status = "disabled"
 discover = threading.Event()
+AVAILABILITY_INTERVAL = 30
+next_availability = 0.0
 BINARY = {"robot", "awake", "speaking", "thinking", "listening", "camera_stalled"}
 
 
@@ -93,7 +96,7 @@ def publish_live(client, state, eyes, include_text):
 
 
 def publish(client, snapshot, include_text=False):
-    global face_pending
+    global face_pending, next_availability
     if not client.is_connected():
         return
     values = {}
@@ -105,6 +108,7 @@ def publish(client, snapshot, include_text=False):
             values[name] = value
     if discover.is_set():
         discover.clear()
+        next_availability = 0.0
         face_pending = True
         config = {
             "name": "Face pack",
@@ -151,7 +155,12 @@ def publish(client, snapshot, include_text=False):
             # Clear retained text discovery when sharing is switched off.
             payload = "" if name in TEXT and not include_text else json.dumps(config)
             client.publish(topic, payload, qos=1, retain=True)
-        client.publish(ROOT + "/availability", "online", qos=1, retain=True)
+    # Refresh the retained state even if a delayed last will overwrote it.
+    now = time.monotonic()
+    if now >= next_availability:
+        result = client.publish(ROOT + "/availability", "online", qos=1, retain=True)
+        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+            next_availability = now + AVAILABILITY_INTERVAL
     if face_pending and face_payload:
         result = client.publish(FACE_TOPIC, face_payload, qos=1, retain=True)
         face_pending = result.rc != mqtt.MQTT_ERR_SUCCESS
