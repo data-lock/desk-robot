@@ -94,6 +94,7 @@ class Dancer:
         self.ready: Callable[[], bool] = lambda: True             # main.py: his line has been said
         self.before: Callable[[], Awaitable[None]] | None = None  # main.py: body language / tracking stand aside
         self.tempo = 1.0                      # tests: > 1 plays faster
+        self.routine = ""
         self._task: asyncio.Task | None = None
 
     @property
@@ -105,6 +106,7 @@ class Dancer:
         if name not in DANCES:
             name = random.choice(list(DANCES))
         self.stop()
+        self.routine = name
         self._task = asyncio.ensure_future(self._run(name))
         return name
 

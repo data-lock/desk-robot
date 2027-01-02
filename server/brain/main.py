@@ -45,7 +45,7 @@ import time
 
 import websockets
 
-from . import computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
+from . import activity_art, computer, config, decisions, drawing, faces, mouth, personality, pictionary, settings
 from . import focus as focus_mode
 from . import watch as watch_mode
 from . import ha_camera, mqtt_stats, stats as telemetry
@@ -73,6 +73,8 @@ ears: Ears | None = None
 # (text, when speech began, when it ended, when the transcript was ready)
 heard: asyncio.Queue[tuple[str, float, float, float]] = asyncio.Queue()
 speech_started = asyncio.Event()  # the human began a new turn (set by the ears)
+presence_blocked_until = 0.0
+presence_until = 0.0
 awake_until = 0.0  # while time.time() < this, he's awake: no wake word needed
 home_followups: dict[str, float] = {}
 robot_speak_done = asyncio.Event()  # robot finished playing the last reply
@@ -509,6 +511,8 @@ async def fall_asleep() -> None:
 
 async def wake_up() -> None:
     """Eyes open (the face replaces the clock screen)."""
+    global presence_blocked_until
+    presence_blocked_until = 0.0
     await send_to_robot({"type": "asleep", "on": False})
 
 
@@ -543,6 +547,9 @@ async def dance() -> tuple:
 
 
 _drawing_task: asyncio.Task | None = None   # a drawing appearing on his face, stroke by stroke
+_sketching = False
+_animation = None
+_action_preview = ("", 0.0)
 drawing_until = 0.0                         # when the drawing on his face goes (0 = none up)
 
 
@@ -567,7 +574,8 @@ async def _show_drawing(pictures: list, hold: float) -> None:
 
 async def clear_drawing() -> None:
     """His face back now, if a drawing is up (a new question, or bed)."""
-    global _drawing_task, drawing_until
+    global _drawing_task, drawing_until, _action_preview
+    _action_preview = ("", 0.0)
     if _drawing_task is not None:
         _drawing_task.cancel()
         _drawing_task = None
@@ -588,8 +596,12 @@ def cant_draw() -> str | None:
 
 async def put_drawing(subject: str, hold: float, rules: str = "") -> int:
     """Draw `subject` on his face (drawing.py) and keep it up `hold` s. Returns how many strokes it took."""
-    global awake_until, _drawing_task
-    strokes = await asyncio.get_running_loop().run_in_executor(None, drawing.strokes_for, subject, rules)
+    global awake_until, _drawing_task, _sketching
+    _sketching = True
+    try:
+        strokes = await asyncio.get_running_loop().run_in_executor(None, drawing.strokes_for, subject, rules)
+    finally:
+        _sketching = False
     if _drawing_task is not None:
         _drawing_task.cancel()   # straight from the last drawing to this one: no "face back" between (it flashed up)
     awake_until = max(awake_until, time.time() + config.DRAW_ANIMATE_S + hold + config.AWAKE_SECONDS)
@@ -1165,7 +1177,6 @@ class SpokenReply:
 
     def _abort(self) -> None:
         self.cancel.set()
-        brain.abandon()
         self.sentences.put(None)  # wake the voice thread so it can exit
         self.audio.put(None)
 
@@ -1421,11 +1432,21 @@ async def converse(question: str, ended_at: float | None = None, heard_at: float
     return True
 
 
+async def celebrate():
+    """Run one burst. The OLED reveals the normal happy face when the last frame expires."""
+    global _action_preview, awake_until
+    now = time.time()
+    awake_until = max(awake_until, now + 15)
+    _action_preview = ("fireworks", now + activity_art.COUNTS["fireworks"] / activity_art.FPS)
+    await send_to_robot({"type": "emotion", "name": "happy"})
+
+
 async def announce_printer(event, line, aside, *, rule=None, is_printer=True):
     """Keep the factual report intact and let the human answer without another wake word."""
     global awake_until
     mood = {"print_started": "excited", "print_finished": "happy"}.get(event, "sad")
     mode = rule["mode"] if rule else "speak"
+    fireworks = (rule or {}).get("fireworks", is_printer and event == "print_finished")
     if rule:
         mood = rule["face"]
     if mode in ("face", "gesture") and robot_socket is None:
@@ -1449,7 +1470,10 @@ async def announce_printer(event, line, aside, *, rule=None, is_printer=True):
             if brain is not None and is_printer:
                 brain.printer_context = (time.monotonic() + 30, event, aside)
     finally:
-        if current_emotion == mood:
+        if (fireworks and robot_socket is not None and not focus.active and time.time() < awake_until
+                and not game.playing and not watcher.active and time.time() >= drawing_until):
+            await celebrate()
+        elif current_emotion == mood:
             await send_to_robot({"type": "emotion", "name": previous})
 
 
@@ -1511,6 +1535,79 @@ def interaction_state() -> dict:
     }
 
 
+def animation_name(now: float) -> str:
+    if (robot_socket is None or now >= awake_until or speaking_now() or game.playing
+            or now < drawing_until or (_drawing_task and not _drawing_task.done())):
+        return ""
+    if _sketching:
+        return "sketch"
+    if thinking or focus.active or watcher.active or (ears and (ears.hearing or ears.transcribing)):
+        return ""
+    if dancer and dancer.dancing:
+        return "robot" if dancer.routine in ("robot", "disco") else "floss"
+    if now < _action_preview[1]:
+        return _action_preview[0]
+    if body and body.activity == "drawing":
+        return "sketch"
+    if body and body.activity == "relaxing":
+        return "hammock"
+    if body and body.activity == "chilling":
+        return "chilling"
+    if body and body.activity == "dancing":
+        return body.dance_art
+    return ""
+
+
+async def animation_loop() -> None:
+    """Short-lived frames expire on their own if the link drops or a real drawing takes over."""
+    global _animation
+    previous, start, preview = "", 0.0, _action_preview
+    while True:
+        name = animation_name(time.time())
+        if name != previous or preview != _action_preview:
+            preview = _action_preview
+            previous = name
+            start = time.monotonic()
+            _animation = ({"name": name, "png": activity_art.clip(name)[1], "fps": activity_art.FPS}
+                          if name else None)
+        if name and fw_at_least(robot_fw, (0, 4, 4)):
+            frames, _ = activity_art.clip(name)
+            index = int((time.monotonic() - start) * activity_art.FPS) % len(frames)
+            try:
+                await send_to_robot({"type": "drawing", "xbm": frames[index], "ms": 250})
+            except websockets.exceptions.ConnectionClosed:
+                pass
+        await asyncio.sleep(1 / activity_art.FPS)
+
+
+def activity_name(now: float) -> str:
+    if speaking_now():
+        return "speaking"
+    if _sketching and now < awake_until:
+        return "drawing"
+    if thinking:
+        return "thinking"
+    if focus.active:
+        return "focusing"
+    if ears is not None and (ears.hearing or ears.transcribing):
+        return "listening to you"
+    if dancer is not None and dancer.dancing:
+        return "dancing"
+    if watcher.active:
+        return "watching"
+    if now >= awake_until:
+        return "sleeping"
+    if _action_preview[0] == "fireworks" and now < _action_preview[1]:
+        return "celebrating"
+    if game.playing:
+        return "playing Pictionary"
+    if drawing_until > now or (_drawing_task and not _drawing_task.done()):
+        return "drawing"
+    if tracker is not None and tracker.enabled:
+        return "following you"
+    return (body and body.activity) or "awake"
+
+
 def console_state() -> dict:
     """Extra fields for /status: everything the page shows beyond the camera."""
     now = time.time()
@@ -1535,6 +1632,8 @@ def console_state() -> dict:
         "speaking": ears.muted.is_set() if ears is not None else False,
         "thinking": thinking,
         "awake": now < awake_until,
+        "activity": activity_name(now),
+        "animation": _animation,
         "awake_for": max(0.0, awake_until - now),
         "emotion": current_emotion,
         "emotions": config.EMOTIONS,
@@ -1554,6 +1653,9 @@ def console_state() -> dict:
 def console_command(action: str, payload: dict) -> dict:
     """A control from the page. Runs on the HTTP thread; hops onto the event
     loop. Raises ValueError for anything the page shouldn't have asked."""
+    if action == "action_gallery":
+        return {"clips": [{"name": name, "png": activity_art.clip(name)[1], "fps": activity_art.FPS}
+                          for name in activity_art.COUNTS]}
     if action in ("memory", "speech-phrases"):
         edit = memory.edit if action == "memory" else memory.phrases
         return {"rows": edit(payload.get("operation", "list"), payload.get("topic", ""),
@@ -1573,7 +1675,26 @@ def _number(payload: dict, key: str, lo: float, hi: float) -> float:
 
 
 async def _console_command(action: str, payload: dict) -> dict:
-    global awake_until, speaker_out
+    global awake_until, speaker_out, _action_preview
+    if action == "action_preview":
+        name = payload.get("name")
+        if not isinstance(name, str) or name not in activity_art.COUNTS:
+            raise ValueError("Unknown animation")
+        if why := cant_draw():
+            raise ValueError(why)
+        now = time.time()
+        if (focus_busy() or focus.active or watcher.active or game.playing or _sketching
+                or now < drawing_until or (_drawing_task and not _drawing_task.done())
+                or (ears and (ears.hearing or ears.transcribing))):
+            raise ValueError("Rocky is busy. Try again when he's idle.")
+        if now >= awake_until:
+            await wake_up()
+        awake_until = max(awake_until, now + 8)
+        if name == "fireworks":
+            await celebrate()
+        else:
+            _action_preview = (name, now + 8)
+        return {}
     if action == "mqtt-events":
         if telemetry.events is None:
             raise ValueError("MQTT events unavailable. Check MQTT_HOST and the server log.")
@@ -1585,6 +1706,7 @@ async def _console_command(action: str, payload: dict) -> dict:
             raise ValueError(f"emotions: {', '.join(config.EMOTIONS)}")
         await send_to_robot({"type": "emotion", "name": name})
     elif action == "face_preview":
+        _action_preview = ("", 0.0)
         # The dashboard's face editor: show an unsaved pack on the robot (not kept in its flash), awake, with this
         # emotion. face_restore puts the chosen pack back.
         pack = faces.clean(payload.get("pack"))
@@ -1672,7 +1794,7 @@ async def _console_command(action: str, payload: dict) -> dict:
         await set_tracking(on)
     elif action == "sleep":
         if payload.get("on", True):
-            awake_until = 0.0
+            _request_sleep()
             await send_to_robot({"type": "emotion", "name": "sleepy"})
             await fall_asleep()
         else:
@@ -1830,6 +1952,36 @@ async def head_loop() -> None:
         eyes.tracking_info["tracking"] = tracking
 
 
+def _request_sleep() -> None:
+    global awake_until, presence_blocked_until
+    awake_until = 0.0
+    presence_blocked_until = time.time() + 60
+
+
+async def _check_presence(now: float) -> None:
+    """Wake silently on presence. Respect explicit sleep until a minute away."""
+    global awake_until, presence_blocked_until, presence_until
+    if perception is None or not config.PERCEPTION:
+        return
+    seen = perception.summary()
+    face = seen["live"] and seen["people"] > 0
+    idle = office.windows_idle_seconds() if config.OFFICE_AWAY and sys.platform == "win32" else float("inf")
+    if presence_blocked_until:
+        if face or idle < 2 or not seen["face_checked"]:
+            presence_blocked_until = now + 60
+        elif now >= presence_blocked_until:
+            presence_blocked_until = 0.0
+        return
+    remaining = config.AWAKE_SECONDS - (0 if face else idle)
+    if remaining > 0:
+        presence_until = now + min(remaining, 12)
+        sleeping = now >= awake_until
+        awake_until = max(awake_until, now + remaining)
+        if sleeping:
+            await wake_up()
+            await send_to_robot({"type": "emotion", "name": "neutral"})
+
+
 async def doze_loop() -> None:
     """When the awake clock runs out, he nods off on his own (sleepy face,
     no announcement). Saying "hey Rocky" wakes him again. Not during a focus
@@ -1837,7 +1989,12 @@ async def doze_loop() -> None:
     was_awake = False
     while True:
         await asyncio.sleep(1)
-        awake = time.time() < awake_until or focus.active or watcher.active   # dozing would center the head
+        now = time.time()
+        await _check_presence(now)
+        if body is not None:
+            body.idle(now >= _action_preview[1] and now < presence_until and not head_held and not mouth.preview_running
+                      and activity_name(now) in ("awake", body.activity))
+        awake = now < awake_until or focus.active or watcher.active   # dozing would center the head
         if was_awake and not awake:
             print(f"({config.ROBOT_NAME} dozed off — say \"hey {config.ROBOT_NAME}\" to wake him)")
             await fall_asleep()
@@ -1872,15 +2029,69 @@ async def voice_loop() -> None:
             print(f"(voice loop error, ignoring that turn: {e})")
 
 
+async def update_office(arriving: bool, control_office: bool = True):
+    failures = []
+    ha = current_settings["home_assistant"]
+    if not control_office:
+        return failures
+    actions = {}
+    if ha["displays"] and sys.platform == "win32":
+        actions["screens"] = asyncio.to_thread(office.displays, arriving)
+    if ha["office_lights"]:
+        actions["office lights"] = asyncio.to_thread(office.lights, arriving, ha["office_lights"])
+    results = await asyncio.gather(*actions.values(), return_exceptions=True)
+    for device, result in zip(actions, results):
+        if isinstance(result, Exception):
+            print(f"Office routine ({device}): {result}")
+            failures.append(device)
+    return failures
+
+
+# Separate from AwayTimer.fired: keyboard input re-arms shutoff but isn't a face.
+_welcome_pending = False
+_greetings = office.GreetingWriter()
+
+
+async def office_presence_tick(timer, now, seen, idle):
+    global _welcome_pending
+    if timer.due(now, seen, idle):
+        print("Office empty for 15 minutes, turning off selected devices")
+        _welcome_pending = current_settings["home_assistant"]["greetings"]
+        await update_office(False)
+    elif (_welcome_pending and seen["live"] and seen["face_checked"] and seen["people"]
+          and robot_socket is not None and not presence_blocked_until
+          and not focus.active and not focus_busy() and not game.playing and not watcher.active
+          and not (ears and (ears.hearing or ears.transcribing))):
+        _welcome_pending = False
+        if current_settings["home_assistant"]["greetings"]:
+            print("Office return: face detected, welcoming you back")
+            await office_greeting("morning", "")
+
+
+async def office_away_loop() -> None:
+    global _welcome_pending
+    timer = office.AwayTimer()
+    while config.OFFICE_AWAY:
+        await asyncio.sleep(1)
+        if not config.PERCEPTION or perception is None:
+            timer = office.AwayTimer()
+            _welcome_pending = False
+            continue
+        idle = office.windows_idle_seconds() if sys.platform == "win32" else float("inf")
+        try:
+            await office_presence_tick(timer, time.monotonic(), perception.summary(), idle)
+        except Exception as error:
+            print(f"Office presence routine failed: {error}")
+
+
 async def office_greeting(period: str, text: str, *, control_office: bool = True) -> None:
-    global awake_until
+    global awake_until, _welcome_pending
+    _welcome_pending = False
     arriving = period in ("morning", "hi")
     home_followups.clear()
     awake_until = time.time() + config.AWAKE_SECONDS
-    intent = "welcome them back" if arriving else "say goodbye without asking a question"
-    prompt = (f"{text}\n({config.HUMAN_NAME} is {'arriving' if arriving else 'leaving'}. "
-              f"In one or two short sentences, {intent} in character. Respond naturally to their words. "
-              "Use no abilities and don't mention devices.)")
+    prompt = _greetings.prompt(period, text, config.HUMAN_NAME)
+    previous_line = eyes.last_said
     if arriving:
         await wake_up()
     else:
@@ -1888,33 +2099,19 @@ async def office_greeting(period: str, text: str, *, control_office: bool = True
             await set_tracking(False)
         await converse(prompt, interruptible=False)
 
-    async def update_office():
-        failures = []
-        ha = current_settings["home_assistant"]
-        if not control_office or not ha["greetings"]:
-            return failures
-        actions = {}
-        if ha["displays"] and sys.platform == "win32":
-            actions["screens"] = asyncio.to_thread(office.displays, arriving)
-        if ha["office_lights"]:
-            actions["office lights"] = asyncio.to_thread(office.lights, arriving, ha["office_lights"])
-        results = await asyncio.gather(*actions.values(), return_exceptions=True)
-        for device, result in zip(actions, results):
-            if isinstance(result, Exception):
-                print(f"Office routine ({device}): {result}")
-                failures.append(device)
-        return failures
-
+    devices = update_office(arriving, control_office and current_settings["home_assistant"]["greetings"])
     if arriving:
-        failures, _ = await asyncio.gather(update_office(), converse(prompt, interruptible=False))
+        failures, _ = await asyncio.gather(devices, converse(prompt, interruptible=False))
     else:
-        failures = await update_office()
+        failures = await devices
+    if eyes.last_said != previous_line:
+        _greetings.remember(period, eyes.last_said)
     if failures:
         await say("I couldn't confirm the " + " or the ".join(failures) + ".")
     if arriving:
         awake_until = time.time() + config.AWAKE_SECONDS
     else:
-        awake_until = 0.0
+        _request_sleep()
         await fall_asleep()
 
 
@@ -1981,7 +2178,7 @@ async def _handle_heard(item: tuple[str, float, float, float]) -> None:
             await office_greeting("night", text, control_office=False)
             return
         # Explicit sleep commands keep their offline response.
-        awake_until = 0.0
+        _request_sleep()
         print(f"{config.ROBOT_NAME} [sleepy]: {lines['sleep']}")
         if tracker is not None and tracker.enabled:
             await set_tracking(False)   # stop following now, not after the goodnight line
@@ -2073,6 +2270,7 @@ async def main() -> None:
                             and not watcher.active)   # watching: his eyes stay on it
     eyes.has_annotator = True
     perception = Perception(eyes, lambda name: asyncio.run_coroutine_threadsafe(gesture_seen(name), loop))
+    perception.watch_office = True
     perception.awake = lambda: time.time() < awake_until
     perception.paused = lambda: ((ears is not None and ears.transcribing) or body.moving()   # (moving: blur, fake waves)
                                  or time.time() < roam_moving_until or dancer.dancing)
@@ -2101,6 +2299,8 @@ async def main() -> None:
 
         stats_task = asyncio.create_task(telemetry.run(
             eyes, console_state, interaction_state, announce_printer, printer_busy, brain.printer_aside))
+        away_task = asyncio.create_task(office_away_loop())
+        animation_task = asyncio.create_task(animation_loop())
         doze_task = asyncio.create_task(doze_loop())
         head_task = asyncio.create_task(head_loop())
         mic_task = asyncio.create_task(mic_watch())
@@ -2112,6 +2312,8 @@ async def main() -> None:
             voice_task.cancel()
             stats_task.cancel()
             await asyncio.gather(stats_task, return_exceptions=True)
+            away_task.cancel()
+            animation_task.cancel()
             doze_task.cancel()
             head_task.cancel()
             mic_task.cancel()

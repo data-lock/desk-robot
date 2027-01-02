@@ -24,7 +24,8 @@ def defaults(key):
         mode, face = "speak", "sad"
         if key[2] in ("print_started", "print_finished"):
             mode, face = "ai", "happy" if key[2] == "print_finished" else "excited"
-    return dict(mode=mode, face=face, text="", instruction="", cooldown=0, awake=False,
+    return dict(mode=mode, face=face, fireworks=key in BUILTINS and key[2] == "print_finished",
+                text="", instruction="", cooldown=0, awake=False,
                 presence=False, start="", end="", priority="normal")
 
 
@@ -39,7 +40,7 @@ def validate(key, changes):
         raise ValueError("Invalid priority")
     if type(rule["cooldown"]) is not int or not 0 <= rule["cooldown"] <= 86400:
         raise ValueError("Cooldown must be 0 to 86400 seconds")
-    if any(type(rule[k]) is not bool for k in ("awake", "presence")):
+    if any(type(rule[k]) is not bool for k in ("awake", "presence", "fireworks")):
         raise ValueError("Invalid condition")
     for field in ("text", "instruction"):
         value = rule[field]

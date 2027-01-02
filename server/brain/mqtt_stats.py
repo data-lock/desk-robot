@@ -143,6 +143,8 @@ def publish(client, snapshot, include_text=False):
         client.publish("homeassistant/sensor/desk_robot_rocky/face_pack/config",
                        json.dumps(config), qos=1, retain=True)
         for name in (*values, *LIVE, *TEXT):
+            if name == "animation":
+                continue  # carried as an attribute, never as a long sensor state
             binary = name in BINARY or name in ("hearing", "voice_recent", "focus", "speech")
             component = "binary_sensor" if binary else "sensor"
             config = {
@@ -154,6 +156,9 @@ def publish(client, snapshot, include_text=False):
                 "value_template": "{{ value_json." + name + " }}",
                 "expire_after": 90,
             }
+            if name == "activity":
+                config.update(json_attributes_topic=ROOT + "/state",
+                              json_attributes_template="{{ {'animation': value_json.animation | default(none)} | tojson }}")
             if name in LIVE or name in TEXT:
                 config["state_topic"] = LIVE_TOPIC
                 if binary:

@@ -421,9 +421,12 @@
   .memLine .memStar:focus-visible { --bd:var(--amber); }
   .memPager { margin-top:14px; }
   #memPage { width:64px; padding:6px; background:var(--well); color:var(--ink); border:1px solid var(--line-strong); }
-  #memDialog { width:min(490px,94vw); background:var(--panel); color:var(--ink); padding:24px;
+  #memDialog, #actionDialog { width:min(490px,94vw); background:var(--panel); color:var(--ink); padding:24px;
     border:1px solid var(--line-strong); border-radius:10px; }
-  #memDialog::backdrop { background:#03060bcc; }
+  #memDialog::backdrop, #actionDialog::backdrop { background:#03060bcc; }
+  #actionGallery { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  @media(max-width:900px) { #actionGallery { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media(max-width:680px) { #actionGallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   #memError { color:#ff9187; }
   @media(max-width:850px) {
     .memHead { display:none; }
@@ -907,7 +910,7 @@
           <div class="set"><label class="k" for="hname">Your name <span class="badge">restart</span></label>
             <input type="text" id="hname" name="rocky.human_name" maxlength="40" autocomplete="given-name" aria-describedby="hnamehint">
             <p class="hint" id="hnamehint">What he calls you. Empty = HUMAN_NAME from server/.env, else "friend".</p></div>
-          <div class="set"><label class="k" for="awake">Stays awake after you talk</label>
+          <div class="set"><label class="k" for="awake">Stays awake after speech or a face sighting</label>
             <div class="slide"><input type="range" id="awake" name="rocky.awake_seconds" min="10" max="600" step="5"><output for="awake" data-unit=" s"></output></div></div>
           <div class="set"><label class="k" for="vol">Speaker volume</label>
             <div class="slide"><input type="range" id="vol" name="rocky.volume" min="0" max="1" step="0.05"><output for="vol" data-fixed="2"></output></div></div>
@@ -922,13 +925,13 @@
             <select id="rot" name="rocky.camera_rotate"><option value="0">0°</option><option value="90">90° clockwise</option>
               <option value="180">180°</option><option value="270">270° clockwise (V2 head)</option></select></div>
           <div class="set"><label class="check"><input type="checkbox" name="rocky.body_language" aria-describedby="bodyhint"> Body language</label>
-            <p class="hint" id="bodyhint">Small head moves that go with how he feels while he talks, and a glance up while he thinks. He keeps still while asleep, while following your face, and while he takes a picture.</p></div>
+            <p class="hint" id="bodyhint">Gestures while talking, a glance up while thinking, and occasional sways, curious looks and short dances while you're nearby.</p></div>
         </fieldset>
 
         <fieldset class="card" id="haCard">
           <legend class="label"><span>Home Assistant</span><span class="saved" data-saved="home_assistant"></span></legend>
           <div class="set"><label class="check"><input type="checkbox" name="home_assistant.greetings"> Run office routines on greetings</label>
-            <p class="hint">Hi and good morning turn selected devices on. Goodnight and goodbye turn them off, even without saying Rocky's name.</p></div>
+            <p class="hint">Hi and good morning turn selected devices on. After automatic office shutoff, seeing a face runs the morning greeting once. Goodnight and goodbye turn devices off, even without saying Rocky's name.</p></div>
           <div class="set"><label class="k" for="haLights">Office light or group</label>
             <select id="haLights" name="home_assistant.office_lights" style="width:100%"></select></div>
           <div class="set"><label class="check"><input type="checkbox" name="home_assistant.displays"> Include Windows monitors</label>
@@ -1039,6 +1042,20 @@
 
   <!-- ══ FACES ════════════════════════════════════════════════════════ -->
   <section role="tabpanel" id="p-faces" aria-labelledby="t-faces" hidden>
+    <div class="card" style="margin-bottom:18px">
+      <h2 class="label">Actions <span class="sub">Select an animation to preview it</span></h2>
+      <div class="gallery" id="actionGallery"></div>
+      <p class="hint" id="actionHint" role="status">Loading animations…</p>
+    </div>
+    <dialog id="actionDialog" aria-labelledby="actionTitle">
+      <h2 class="label" id="actionTitle"></h2>
+      <canvas class="oled" id="actionScreen" width="128" height="64" role="img"></canvas>
+      <p class="hint" id="actionResult" role="status"></p>
+      <div class="row" style="margin-top:14px">
+        <button type="button" class="primary" id="showAction">Show on <span data-robot-name>{name}</span></button>
+        <button type="button" id="closeAction">Close</button>
+      </div>
+    </dialog>
     <p class="notice" id="facesnolauncher" hidden>Face packs are picked and edited through the launcher: run <code>server/launcher.py</code> and open its dashboard (port 8766).</p>
     <div id="facesbody" hidden>
       <div class="card">
@@ -1129,6 +1146,7 @@
             <label data-when="active">Expression<select name="face"></select></label>
           </div>
           <p class="hint" id="ev-explain"></p>
+          <label class="check" data-when="active"><input type="checkbox" name="fireworks"> Fireworks and a happy face after the reaction</label>
           <label data-when="speech">Spoken line (optional)<input name="text" type="text" maxlength="240" placeholder="Use the automatic event description"></label>
           <label data-when="ai">AI instructions (optional)<input name="instruction" type="text" maxlength="240" placeholder="Celebrate like a proud engineer"></label>
           <div class="ev-pair" data-when="active">
@@ -1788,6 +1806,31 @@ const FaceKit = (() => {
 
   // a tile moves while it's his face or under the pointer; the rest stay still frames
   function tileLive(e, t) { return e === live.emotion || t.button.matches(":hover, :focus-visible"); }
+// The activity strip is 128 pixels wide, with one 64-pixel frame per row.
+function activityPixels(canvas, clip, now) {
+  if (!clip?.png) {
+    canvas.rockyClip = null;
+    return null;
+  }
+  if (canvas.rockyClip?.png !== clip.png) {
+    const image = new Image();
+    image.src = "data:image/png;base64," + clip.png;
+    canvas.rockyClip = {png: clip.png, image, start: now, frame: -1};
+  }
+  const cache = canvas.rockyClip, img = cache.image;
+  if (!img.complete || img.naturalWidth !== 128 || !img.naturalHeight || img.naturalHeight % 64) return null;
+  const frame = Math.floor((now - cache.start) * clip.fps / 1000) % (img.naturalHeight / 64);
+  if (frame !== cache.frame) {
+    const context = canvas.getContext("2d");
+    context.drawImage(img, 0, frame * 64, 128, 64, 0, 0, 128, 64);
+    const rgba = context.getImageData(0, 0, 128, 64).data;
+    cache.pixels = new Uint8Array(8192);
+    for (let i = 0; i < 8192; i++) cache.pixels[i] = rgba[i * 4];
+    cache.frame = frame;
+  }
+  return cache.pixels;
+}
+
   function liveLoop(now) {
     requestAnimationFrame(liveLoop);
     if (document.hidden || now - live.last < 33) return;
@@ -1795,7 +1838,9 @@ const FaceKit = (() => {
     const sim = live.avatar;
     if (sim) {
       if (sim.talking) sim.mouthLevel = Math.max(0, Math.sin(now / 110) * 0.18 + Math.sin(now / 47) * 0.06);
-      sim.step(now); FaceKit.paint($("avatar"), sim.render(now));
+      sim.step(now);
+      const art = server.running && status.robot && status.awake && !status.speaking && status.animation;
+      FaceKit.paint($("avatar"), activityPixels($("avatar"), art, now) || sim.render(now));
     }
     if (!liveTab()) return;
     drawWords(now);
@@ -1961,7 +2006,7 @@ const FaceKit = (() => {
     $("viewport").classList.toggle("locked", !!s.tracking);
     $("hudfps").textContent = fresh ? s.fps + " fps" : "";
     // the header: his face as it is now, and a word on what he's up to
-    const doing = !linked ? "not connected" : s.speaking ? "talking" : s.thinking ? "thinking" : s.hearing ? "listening to you" : s.awake ? "awake" : "asleep";
+    const doing = !linked ? "not connected" : s.activity || (s.awake ? "awake" : "asleep");
     $("mood").textContent = linked && s.awake && s.emotion ? `${s.emotion} · ${doing}` : doing;
     $("bezel").className = "bezel" + (s.speaking ? " speaking" : !linked || !s.awake ? " dozing" : "");
     mirrorFace(s);
@@ -1976,7 +2021,7 @@ const FaceKit = (() => {
     const hs = $("hearstate");
     const focusing = !!s.focus?.active;   // a focus session: he hears, but answers nothing
     hs.textContent = s.speaking ? "speaking" : !s.listening ? "ears off" : focusing ? "focus · not answering"
-      : s.hearing ? "hearing you" : "listening";
+      : s.hearing ? "hearing you" : s.awake ? doing : "waiting for wake word";
     hs.className = "sonar-state" + (s.speaking ? " astro" : s.hearing && !focusing ? " hot" : "");
     renderNotices(s.notices);
     if (liveTab()) drawWave();
@@ -2458,10 +2503,68 @@ const FaceKit = (() => {
   function addSim(canvas, sim, group) { sims.push({ canvas, sim, group }); FaceKit.paint(canvas, sim.render()); }
   function dropSims(group) { for (let i = sims.length - 1; i >= 0; --i) if (sims[i].group === group) sims.splice(i, 1); }
   let lastTick = 0;
+  const actionTiles = [];
+  let selectedAction, lastActionTick = -Infinity;
+  const actionNames = { robot: "The Robot", floss: "Flossing", sketch: "Drawing", hammock: "Relaxing" };
+  async function loadActions() {
+    if (actionTiles.length) return;
+    try {
+      const { clips } = await post("/api/action_gallery");
+      if (actionTiles.length) return;
+      for (const clip of clips) {
+        const title = actionNames[clip.name] || label(clip.name);
+        const button = document.createElement("button"), canvas = oled("", title);
+        button.type = "button"; button.className = "facecard";
+        button.setAttribute("aria-haspopup", "dialog");
+        const caption = document.createElement("span"); caption.textContent = title;
+        button.append(canvas, caption);
+        button.onclick = () => {
+          selectedAction = clip;
+          $("actionTitle").textContent = title;
+          $("actionResult").textContent = clip.name === "fireworks" ? "Play one launch and burst, then switch to a happy face." : "Play this on the screen for 8 seconds without starting a routine.";
+          const screen = $("actionScreen");
+          screen.setAttribute("aria-label", title);
+          screen.rockyClip = null;
+          screen.getContext("2d").drawImage(canvas, 0, 0);
+          $("actionDialog").showModal();
+        };
+        $("actionGallery").append(button);
+        actionTiles.push({ canvas, clip });
+      }
+      $("actionHint").hidden = true;
+    } catch {
+      $("actionHint").textContent = "Start the brain and reopen Faces to load the animations.";
+    }
+  }
+  $("closeAction").onclick = () => $("actionDialog").close();
+  $("showAction").onclick = async () => {
+    const clip = selectedAction;
+    try {
+      await post("/api/action_preview", { name: clip.name });
+      if (clip === selectedAction) $("actionResult").textContent = "Playing on " + NAME + (clip.name === "fireworks" ? "." : " for 8 seconds.");
+    } catch (e) { if (clip === selectedAction) $("actionResult").textContent = e.message; }
+  };
+  function drawAction(canvas, clip, now) {
+    if (clip.name === "fireworks" && canvas.rockyClip && live.pack) {
+      const elapsed = now - canvas.rockyClip.start;
+      const duration = canvas.rockyClip.image.naturalHeight / 64 * 1000 / clip.fps;
+      if (duration && elapsed >= duration) {
+        if (elapsed < duration + 1800) return FaceKit.paint(canvas, FaceKit.still(live.pack, "happy"));
+        canvas.rockyClip.start = now;
+      }
+    }
+    const pixels = activityPixels(canvas, clip, now);
+    if (pixels) FaceKit.paint(canvas, pixels);
+  }
   function faceLoop(now) {
     requestAnimationFrame(faceLoop);
     if (!facesTab() || document.hidden || now - lastTick < 33) return;
     lastTick = now;
+    if (now - lastActionTick >= 80) {
+      lastActionTick = now;
+      if ($("actionDialog").open) drawAction($("actionScreen"), selectedAction, now);
+      else for (const { canvas, clip } of actionTiles) drawAction(canvas, clip, now);
+    }
     for (const { canvas, sim } of sims) {
       if (sim.talkDemo) { sim.talking = true; sim.mouthLevel = Math.max(0, Math.sin(now / 110) * 0.18 + Math.sin(now / 47) * 0.06); }
       sim.step(now);
@@ -2476,6 +2579,7 @@ const FaceKit = (() => {
   }
 
   async function loadFaces(selectId) {
+    loadActions();
     try {
       const r = await fetch("/launcher/faces");
       if (!r.ok) throw new Error();

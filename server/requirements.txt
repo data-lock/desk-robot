@@ -17,3 +17,4 @@ mediapipe==1.1.0        # what Rocky notices: faces, and hands for a wave (brain
 
 tokenizers==0.23.3
 sqlite-vec==0.1.9
+Pillow==13.0.0  # one-bit activity animations

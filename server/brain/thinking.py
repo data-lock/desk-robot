@@ -250,7 +250,7 @@ class RobotBrain:
         self.unsayable = unsayable or (lambda sentence: False)
         self.wordless = wordless or set
         self.emotion = "neutral"        # emotion of the reply in progress
-        self._inflight: tuple[int, dict] | None = None  # (index, user message) being answered
+        self._history_lock = threading.Lock()
 
     def printer_aside(self, event, layers, guidance="", is_printer=None, custom=""):
         """One short aside. Only configured reactions may use additional event labels."""
@@ -331,36 +331,39 @@ class RobotBrain:
         elif camera_wanted:
             content.append({"type": "text", "text": "(Your camera has no fresh picture right now, so you cannot see anything at the moment.)"})
         user_msg = {"role": "user", "content": content}
-        self.history.append(user_msg)
-        mark = len(self.history) - 1
-        self._inflight = (mark, user_msg)
+        # A cancelled lookup can finish after the next turn has started. Keep its
+        # messages private until the entire tool exchange succeeds.
+        cancelled = cancelled or threading.Event()
+        with self._history_lock:
+            history = self.history.copy()
+        mark = len(history)
+        history.append(user_msg)
         self.emotion = "neutral"
         spoken: list[str] = []
         error: tuple[str, str] | None = None
 
-        gen = self._converse(on_emotion, cancelled or threading.Event(), allow_home)
+        gen = self._converse(history, on_emotion, cancelled, allow_home)
         try:
             for sentence in gen:
                 spoken.append(sentence)
                 yield sentence
-        except (Interrupted, GeneratorExit):
-            gen.close()
-            self._forget(mark, user_msg)
-            raise
         except openai.APIConnectionError:
             error = ("Brain cannot reach internet. Bad bad bad.", "sad")
         except openai.AuthenticationError:
             error = ("Brain has no key. Set LLM_API_KEY, human.", "sad")
         except openai.APIStatusError as e:
+            print(f"Chat API {e.status_code}: code={getattr(e, 'code', None)}, "
+                  f"param={getattr(e, 'param', None)}, request={getattr(e, 'request_id', None)}")
             error = (f"Ow. Brain hurts. API error {e.status_code}.", "sad")
         finally:
             gen.close()
-            for message in self.history[mark:]:
+            for message in history[mark:]:
                 if message.get("name") in (home_assistant.TOOL_NAME, "home_weather", "personal_memory", "check_news", "printer_events") and message["role"] == "tool":
                     message["content"] = "Live snapshot expired. Query again for current readings."
 
+        if cancelled.is_set():
+            raise Interrupted()
         if error is not None:
-            self._forget(mark, user_msg)
             self.emotion = error[1]
             if on_emotion is not None:
                 on_emotion(self.emotion)
@@ -370,30 +373,21 @@ class RobotBrain:
         if spoken:
             # Remember what was actually said, so he can't refer back to a
             # part that got cut.
-            self.history.append({"role": "assistant", "content": f"[{self.emotion}] {' '.join(spoken)}"})
-        self._inflight = None
-        self._strip_images()
-        self._trim_history()
+            history.append({"role": "assistant", "content": f"[{self.emotion}] {' '.join(spoken)}"})
+        with self._history_lock:
+            if cancelled.is_set():
+                raise Interrupted()
+            self.history.extend(history[mark:])
+            self._strip_images()
+            self._trim_history()
 
-    def abandon(self) -> None:
-        """Forget the question being answered right now (the human kept talking)."""
-        if self._inflight is not None:
-            self._forget(*self._inflight)
-
-    def _forget(self, mark: int, user_msg: dict) -> None:
-        # Only cut if that question is still where we left it: a newer one may
-        # already have taken its place.
-        if mark < len(self.history) and self.history[mark] is user_msg:
-            del self.history[mark:]
-        self._inflight = None
-
-    def _converse(self, on_emotion: Callable[[str], None] | None, cancelled: threading.Event, allow_home=False) -> Iterator[str]:
+    def _converse(self, history: list[dict], on_emotion: Callable[[str], None] | None, cancelled: threading.Event, allow_home=False) -> Iterator[str]:
         """One question, possibly several model calls if it uses its abilities.
         Yields sentences as they complete."""
-        question = self.history[-1]["content"][0]["text"] if allow_home else ""
-        followup = allow_home and len(self.history) >= 3 and self.history[-3]["role"] == "user" and (
-            isinstance(self.history[-3]["content"], list) and
-            memory.incomplete_correction(self.history[-3]["content"][0].get("text", "")))
+        question = history[-1]["content"][0]["text"] if allow_home else ""
+        followup = allow_home and len(history) >= 3 and history[-3]["role"] == "user" and (
+            isinstance(history[-3]["content"], list) and
+            memory.incomplete_correction(history[-3]["content"][0].get("text", "")))
         external_result = False
         printer_note = ""
         if allow_home and self.printer_context:
@@ -469,7 +463,7 @@ class RobotBrain:
             stream = self.client.chat.completions.create(
                 model=config.MODEL,
                 **token_limit(500),
-                messages=[{"role": "system", "content": prompt}, *context, *self.history],
+                messages=[{"role": "system", "content": prompt}, *context, *history],
                 tools=tools or openai.NOT_GIVEN,
                 stream=True,
                 stream_options={"include_usage": True} if "api.openai.com" in config.LLM_BASE_URL else openai.NOT_GIVEN,
@@ -557,7 +551,7 @@ class RobotBrain:
                     written = ""
                 else:
                     yield from held or []
-                self.history.append({
+                history.append({
                     "role": "assistant",
                     "content": _without_thinking(written) or (f"[{self.emotion}]" if written.strip() else ""),
                     "tool_calls": [
@@ -593,15 +587,17 @@ class RobotBrain:
                             text, img = f"could not do that: {e}", None
                         if img:
                             fresh = img
+                    if cancelled.is_set():
+                        raise Interrupted()
                     all_quick = all_quick and ok and (c["name"] in self.quick or done)
                     if private:
                         print(f"  [Tool: {c['name']}]")
                     else:
                         print(f"  [{c['name']} {args} -> {text}]")
-                    self.history.append({"role": "tool", "tool_call_id": c["id"], "content": text,
+                    history.append({"role": "tool", "tool_call_id": c["id"], "content": text,
                                          **({"name": c["name"]} if private else {})})
                 if fresh is not None:
-                    self.history.append({
+                    history.append({
                         "role": "user",
                         "content": [{"type": "text", "text": "Camera view after moving:"}, _image_part(fresh)],
                     })
@@ -612,10 +608,10 @@ class RobotBrain:
             if not "".join(raw).strip() and not nudged:
                 # Some models go quiet right after using an ability. Ask once.
                 nudged = True
-                self.history.append({"role": "user", "content": "(Tell your human what you just did, in one short line.)"})
+                history.append({"role": "user", "content": "(Tell your human what you just did, in one short line.)"})
                 continue
-            if nudged and self.history and self.history[-1].get("role") == "user":
-                self.history.pop()  # don't keep the nudge in the transcript
+            if nudged and history and history[-1].get("role") == "user":
+                history.pop()  # don't keep the nudge in the transcript
             yield from held or []
             tail = buf.strip()
             if tail and self._drop(tail):
