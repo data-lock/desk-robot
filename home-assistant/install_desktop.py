@@ -8,7 +8,23 @@ www = Path(sys.argv[1])
 monitor = www / "desktop-monitor.js"
 old = monitor.read_bytes()
 source = old.decode("utf-8")
-if 'import "./rocky-card.js"' not in source:
+if "updateRockyFace(panel, mode, find)" in source:
+    if "activityPixels(face.canvas" not in source:
+        replacements = {
+            'import { rockyActivity } from "./rocky-card.js?v=5";':
+                'import { rockyActivity, activityPixels } from "./rocky-card.js?v=6";',
+            'face.sim.talking = mode === "Speaking";':
+                '''face.sim.talking = mode === "Speaking";
+    face.animation = !face.sim.talking && find("sensor", "activity")?.attributes?.animation;''',
+            "FaceKit.paint(face.canvas, sim.render(now));":
+                "FaceKit.paint(face.canvas, activityPixels(face.canvas, face.animation, now) || sim.render(now));",
+        }
+        for before, after in replacements.items():
+            if source.count(before) != 1:
+                raise SystemExit("Unexpected Rocky desktop renderer. No changes written.")
+            source = source.replace(before, after)
+        subprocess.run(["node", "--input-type=module", "--check"], input=source.encode(), check=True)
+elif 'import "./rocky-card.js"' not in source:
     anchor = '    const panel = this.element("rocky");'
     title = """'<h2>Rocky <small>'"""
     if source.count(anchor) != 1 or source.count(title) != 1:

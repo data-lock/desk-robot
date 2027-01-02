@@ -5,14 +5,28 @@ from brain import main, office
 
 
 class GreetingTests(unittest.IsolatedAsyncioTestCase):
+    def test_variety_and_local_time(self):
+        writer = office.GreetingWriter()
+        with patch.object(office.time, "localtime") as clock:
+            clock.return_value.tm_hour = 19
+            for period in ("morning", "night"):
+                prompts = [writer.prompt(period, "", "Andrew") for _ in range(6)]
+                self.assertEqual(len(set(prompts[:5])), 5)
+                self.assertNotEqual(prompts[4], prompts[5])
+                self.assertIn("evening", prompts[0])
+            writer.remember("hi", "Crew reunited!")
+            self.assertIn("Crew reunited!", writer.prompt("morning", "", "Andrew"))
+            self.assertNotIn("Crew reunited!", writer.prompt("night", "Goodnight", "Andrew"))
+
     def test_only_standalone_phrases(self):
         for text in ("hi Rocky, what's next?", "say bye Rocky", "say good night", "hey Rocky",
-                     "goodbye everyone", "bye", "good morning", "Rocky, say goodbye"):
+                     "goodbye everyone", "bye", "good morning", "Rocky, say goodbye", "what is bedtime Rocky?"):
             self.assertIsNone(office.greeting(text))
 
     async def test_chat_and_office_actions(self):
         for text, arriving in (("Hi, Rocky!", True), ("Good morning Rocky", True),
-                               ("Bye Rocky.", False), ("Goodnight Rocky", False),
+                               ("Bye Rocky.", False), ("Goodnight Rocky", False), ("Bedtime, Rocky!", False),
+                               ("Rocky, bed time", False),
                                ("Good night, Rocky", False), ("Goodnight!", False),
                                ("Good night.", False), ("Goodbye", False), ("Good-bye!", False),
                                ("Goodbye, Rocky!", False), ("Hey Rocky, good night", False),

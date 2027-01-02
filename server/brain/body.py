@@ -67,6 +67,11 @@ class Body:
         self.tracker = tracker               # resting pose + the motion copy (None: rest is straight ahead)
         self.allowed: Callable[[], bool] = lambda: True   # main.py: awake, robot connected, not tracking
         self.talking = False
+        self.activity = ""
+        self._next_idle = 0.0
+        self._next_dance = time.monotonic() + random.uniform(180, 360)
+        self._last_idle = ""
+        self.dance_art = "floss"
         self._emotion = "neutral"
         self._task: asyncio.Task | None = None
         self._holds = 0
@@ -75,6 +80,49 @@ class Body:
         self._looked = False                 # a look turned the head this turn: keep still until he's done talking
 
     # ── what main.py calls ──────────────────────────────────────────────────
+
+    def idle(self, available: bool) -> None:
+        """Called once a second. Only borrow the head between interactions."""
+        now = time.monotonic()
+        if not available or self.talking or not self._ok():
+            if self.activity:
+                self._start(self._rest())
+            self._next_idle = now + 8
+            return
+        if now < self._next_idle or (self._task and not self._task.done()):
+            return
+        if now >= self._next_dance:
+            name = "dancing"
+            self.dance_art = "robot" if self.dance_art == "floss" else "floss"
+            self._next_dance = now + random.uniform(240, 480)
+        else:
+            name = random.choice([n for n in ("chilling", "relaxing", "looking around", "drawing") if n != self._last_idle])
+        self._last_idle = name
+        self._next_idle = now + random.uniform(25, 55)
+        self._start(self._idle_move(name))
+        self.activity = name
+
+    async def _idle_move(self, name: str) -> None:
+        if name == "drawing":
+            await asyncio.sleep(4)
+            self.activity = "chilling"
+            return
+        side = random.choice((-1, 1))
+        mood, moves = {
+            "chilling": ("happy", [(4, 2, 0.8), (-4, 1, 0.8)]),
+            "relaxing": ("neutral", [(0, -3, 1.4)]),
+            "looking around": ("curious", [(12, 3, 1.1), (-9, 0, 0.9)]),
+            "dancing": ("excited", [(9, -5, .38), (3, 3, .38), (-9, -5, .38), (-3, 3, .38)] * 3),
+        }[name]
+        await self.send({"type": "emotion", "name": mood})
+        for pan, tilt, duration in moves:
+            if not await self._go(side * pan, tilt):
+                break
+            await asyncio.sleep(duration)
+        await self._rest()
+        if name in ("dancing", "looking around"):
+            self.activity = "chilling"
+            await self.send({"type": "emotion", "name": "happy"})
 
     def ponder(self) -> None:
         """A reply is being worked out (the question's picture is already in hand). A new turn."""
@@ -148,6 +196,7 @@ class Body:
         self._task = asyncio.ensure_future(coro)
 
     def _cancel(self) -> None:
+        self.activity = ""
         if self._task is not None and not self._task.done():
             self._task.cancel()
         self._task = None

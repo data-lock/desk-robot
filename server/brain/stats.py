@@ -102,7 +102,9 @@ class Stats:
         today, lifetime = self.periods()
         uptime = self.health.get("up_s") if connected else None
         live = {k: state[k] for k in ("robot", "awake", "speaking", "thinking", "emotion", "listening")}
-        live.update(people=people, camera_stalled=stalled, fps=eyes.fps() if fresh else 0,
+        live.update(activity=state.get("activity", "awake" if awake else "sleeping"),
+                    animation=state.get("animation"),
+                    people=people, camera_stalled=stalled, fps=eyes.fps() if fresh else 0,
                     temperature_c=eyes.temperature if connected else None, server_uptime_s=int(now - self.started),
                     robot_uptime_s=int(uptime + now - self.connected_at) if uptime is not None else None,
                     wifi_at_connect_dbm=self.health.get("rssi") if connected else None,

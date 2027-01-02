@@ -203,6 +203,7 @@ SEND_CAMERA_TO_BRAIN = True  # let Rocky see the camera at all (False = no pictu
 VISION_EVERY_QUESTION = True
 SNAPSHOT_SIZE = "xga"
 PERCEPTION = True
+OFFICE_AWAY = os.environ.get("ROCKY_OFFICE_AWAY") == "1"
 PERCEPTION_FPS = 8.0         # looks per second (hands every look; faces every other)
 GESTURE_REACTIONS = True
 # A question with any of these phrases (whole words, anywhere in it) is about seeing: he waits for a sharp still

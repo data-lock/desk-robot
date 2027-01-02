@@ -3,6 +3,7 @@ Nothing really opens: a fake runner records the commands."""
 
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -397,6 +398,24 @@ class BrainTests(unittest.TestCase):
                                 quick={"search_web"})
         b.client = FakeClient(rounds)
         return b
+
+    def test_interrupted_lookup_cannot_leak_into_next_turn(self):
+        cancelled = threading.Event()
+        def late_lookup(args):
+            cancelled.set()
+            list(b.reply("New question"))
+            return "late result", None
+
+        b = self.brain([[_chunk(call=("search_web", "{}"))], [_chunk("Ready.")],
+                        [_chunk("Still ready.")]], late_lookup)
+        with self.assertRaises(thinking.Interrupted):
+            list(b.reply("Interrupted question", cancelled=cancelled))
+        self.assertEqual(list(b.reply("Another question")), ["Still ready."])
+        for request in b.client.calls[1:]:
+            self.assertNotIn("Interrupted question", str(request["messages"]))
+            self.assertNotIn("late result", str(request["messages"]))
+            self.assertFalse(any(m.get("tool_calls") for m in request["messages"]))
+        self.assertEqual([m["role"] for m in b.history], ["user", "assistant"] * 2)
 
     def test_quick_action_after_his_line_is_one_call(self):
         done = []

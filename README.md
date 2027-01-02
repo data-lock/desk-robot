@@ -442,6 +442,11 @@ connection. Each valid Home Assistant v1 event is identified by domain,
 device ID and event name. New combinations appear automatically and start
 silent. The 13 Bambu Lab X2D events are listed from the start.
 
+Successful prints trigger [Rocky's fireworks](docs/rocky-fireworks.gif) after
+the announcement. He lights a rocket, cheers at the burst and shows his happy
+face. To celebrate another event, enable **Fireworks** on its reaction and
+select **Save reaction**. Silent events stay silent.
+
 Select an event and choose Silent, Speak, AI dialogue, Expression only or
 Expression + motion. **Save reaction** applies changes immediately.
 **Load defaults** previews the original settings until you save. A custom
@@ -557,7 +562,7 @@ away from the computer.
 | "what do you see?" | He describes the current camera frame, and only what is actually in it. |
 | "track me" / "stop tracking" | His head follows your face, or stops. |
 | "Hi Rocky" / "Good morning Rocky" | Rocky wakes up and chats in character. Enabled [office routines](#optional-home-assistant-setup) turn on the selected lights and wake configured monitors. |
-| "Goodnight" / "Goodbye" / "Bye Rocky" | Rocky generates a farewell and goes to sleep. Enabled office routines turn off the selected lights and monitors. |
+| "Goodnight" / "Bedtime, Rocky" / "Goodbye" / "Bye Rocky" | Rocky generates a farewell and goes to sleep. Enabled office routines turn off the selected lights and monitors. |
 | "Rocky, sleep" | He says goodnight and stops listening until you say his name. His screen shows the sleep face for a few seconds, then the clock. |
 | "Rocky, help me focus for 25 minutes" | A [focus session](#focus-mode): he answers nothing until it ends, and only speaks up when you pick up your phone. "Hey Rocky, stop focus" ends it early. |
 | "Rocky, tell me when the cat comes back" | He [watches](#tell-me-when) where his head points and tells you when it happens, reminding you if you don't answer. "Rocky, stop watching" stops it. Needs the OpenAI key. |
@@ -620,6 +625,43 @@ also watch the stream a few times a second:
 The dashboard's Live tab shows what they notice (with boxes on the camera
 view), and Settings > Vision turns them on or off. The models (about 12 MB)
 download on the first start, pinned and checksummed.
+
+With perception enabled, seeing any face wakes Rocky silently and keeps him
+listening without a wake word. With office shutoff enabled, Windows input
+also counts as presence. The usual sleep timer runs from the last sighting
+or input. After explicit sleep, automatic wake resumes after a minute away
+or a manual wake. Rocky doesn't identify individuals.
+
+With Body language on, Rocky spends quiet time nearby chilling, relaxing,
+looking around or doing a short dance. The dashboard shows his current
+activity. He can still hear you during these movements.
+
+![Rocky doing the robot, flossing and drawing a self-portrait](docs/rocky-activities.gif)
+
+When relaxing, [Rocky sways in a hammock between two palm trees](docs/rocky-hammock.gif).
+When chilling, [he takes a sip of an iced drink](docs/rocky-chilling.gif).
+
+Open **Faces → Actions** in the launcher dashboard to see the animated
+gallery. Select a tile to enlarge it and choose **Show on Rocky** to play
+the screen animation for eight seconds without starting a dance.
+
+The OLED (firmware 0.4.4 or newer), dashboard and Home Assistant card
+share the same 128×64 animation frames. The robot and disco routines
+show the robot dance, groove and sprinkler show the floss, and idle dances
+alternate. Rocky also sketches a self-portrait during quiet time or while
+preparing a requested drawing. The requested picture and Pictionary take
+priority. The card reads the animation from the activity sensor's attributes.
+
+Set `ROCKY_OFFICE_AWAY=1` in `server/.env` and restart the brain to enable
+automatic shutoff. With perception enabled, Rocky checks for faces even
+asleep. After 15 minutes without a face or Windows input, he turns off the
+selected office lights and monitors once. A lost camera feed resets the
+countdown. With office greetings enabled, the next live face Rocky sees after
+that shutoff triggers the “Good morning Rocky” routine once. He wakes the
+monitors, turns on the office lights and greets you. Welcomes and goodnights
+vary with local time and use the last four replies of each kind to avoid
+repeating lines during a session. Keyboard input alone
+doesn't trigger the greeting. A spoken greeting clears the pending welcome.
 
 ### The clock screen
 

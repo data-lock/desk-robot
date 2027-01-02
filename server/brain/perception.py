@@ -13,7 +13,7 @@ model's short note ("one person about 1 m away, looking at you, smiling") goes w
 that picture. It also stands aside while your words are being turned into text, so they come back sooner. Nothing
 leaves this computer; only the note and, when asked, the picture go to the model provider.
 
-While Rocky is asleep only the hands are watched, a few times a second (a wave is all that matters then).
+Asleep, he watches for waves and optionally checks for office presence.
 
 The models download on first use into server/models/ (git-ignored), pinned to fixed versions and checked against
 their SHA-256. If anything fails, perception switches itself off and Rocky carries on without it.
@@ -46,7 +46,7 @@ DOWNLOADS = {  # file: (url, sha256)
 }
 RECENT = 2.5          # seconds a sighting counts as "now"
 FACE_HALF_WIDTH_M = 0.07
-ASLEEP_FPS = 5.0      # looks per second while he's asleep: hands only, enough to catch a wave
+ASLEEP_FPS = 5.0      # enough to catch a wave
 
 
 def ensure_models() -> None:
@@ -77,7 +77,9 @@ class Perception:
     def __init__(self, eyes, on_gesture: Callable[[str], None] | None = None) -> None:
         self.eyes = eyes
         self.on_gesture = on_gesture       # called (from this thread) with "wave"
-        self.awake: Callable[[], bool] = lambda: True   # main.py: is Rocky awake? Asleep = hands only
+        self.awake: Callable[[], bool] = lambda: True
+        self.watch_office = False
+        self._face_check_at = 0.0
         self.paused: Callable[[], bool] = lambda: False  # main.py: hold off (your words are being transcribed)
         self.enabled = True
         self.ready = False
@@ -152,8 +154,8 @@ class Perception:
             palm = top is not None and top.category_name == "Open_Palm" and top.score >= 0.6
             hands.append((palm, box, lms[0].x))
 
-        # Faces every other look (they change slower); not at all while he's asleep.
-        faces = self._faces.detect(frame) if awake and self._looks % 2 == 0 else None
+        check = self._looks % 2 == 0 if awake else self.watch_office and self._looks % 5 == 0
+        faces = self._faces.detect(frame) if check else None
 
         waved = False
         with self._lock:
@@ -170,7 +172,8 @@ class Perception:
             hand_boxes = [("hand", int(b[0]), int(b[1]), int(b[2]), int(b[3])) for _, b, _ in hands]
             if faces is not None:
                 self._face = self._read_face(faces, w, h, now)
-                self._people.append((now, len(faces.face_landmarks)))
+                self._face_check_at = at
+                self._people.append((at, len(faces.face_landmarks)))
                 face_boxes = []
                 for lm in faces.face_landmarks:
                     xs, ys = [p.x for p in lm], [p.y for p in lm]
@@ -215,7 +218,8 @@ class Perception:
             if face and not people:
                 people = 1
             waved = now - self._waved_at < 5
-        return {"live": live, "people": people, "face": face, "waving": waved, "ready": self.ready,
+            checked = live and 0 <= now - self._face_check_at < 5
+        return {"live": live, "face_checked": checked, "people": people, "face": face, "waving": waved, "ready": self.ready,
                 "error": self.error}
 
     def describe(self) -> str:

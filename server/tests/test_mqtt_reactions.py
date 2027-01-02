@@ -35,6 +35,13 @@ class ReactionTests(unittest.IsolatedAsyncioTestCase):
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
 
+    def test_fireworks_defaults_for_existing_rules(self):
+        for key in reactions.BUILTINS:
+            self.assertEqual(reactions.validate(key, {})["fireworks"], key[2] == "print_finished")
+        self.assertFalse(reactions.defaults(tuple(self.key))["fireworks"])
+        with self.assertRaises(ValueError):
+            reactions.validate(tuple(self.key), {"fireworks": "false"})
+
     async def test_discover_enable_and_restart(self):
         await self.c.route(self.event("first"))
         view = await self.c.dashboard({})
